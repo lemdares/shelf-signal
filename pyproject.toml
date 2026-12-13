@@ -17,6 +17,7 @@ dev = [
 
 [build-system]
 # Build dependencies are not covered by uv.lock, so the backend is pinned here (ADR 0007).
+# hatchling's own dependencies are bounded only by exclude-newer below.
 requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
