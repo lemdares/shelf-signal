@@ -12,6 +12,14 @@ Template:
 - Next:
 ```
 
+## 2026-12-13 (session 5)
+- Done: spec 0.2 with the six accepted proposals from the first spec review: snapshot date from the dated dump filename ([ADR 0009](decisions/0009-snapshot-date.md)), M1 DuckDB views, separate marts-only agent database ([ADR 0010](decisions/0010-agent-database.md)), works filter keeps my matched books, ISBN lookup through the API with contact details from `.env`, and an exact eval pass rule. Also: "readers" are shelf entries.
+- Learned: `_latest` URLs redirect to dated files on archive.org (checked 2026-12-13: snapshot 2026-11-30, ratings 9.5 MB and reading log 128 MB compressed). `Last-Modified` is the upload date (2026-12-03), not the dump date.
+- Problems: both reviewers found gaps (0 blockers, 12 should-fix, 5 nits). The owner chose: ISBN lookup in Python before works ingest, views over all snapshots, ADR 0006 stays Proposed, and all four hardening areas added now (download safety, agent SQL guard, ISBN privacy, eval rules). M2 tasks reordered to match.
+- Second review round: 0 blockers. Fixed: full pipeline order in section 8, agent database checked at build time, mart allowlist from `dbt/models/marts/`, eval uses its own fixture database, tie-breaks stated in questions, at most 3 model calls per question with fixed `max_tokens`, M2 task to decide ADR 0006. Guard rules moved from ADR 0010 to spec section 6 so they can grow.
+- Deferred to the code PRs: host check on parsed hostname without userinfo or ports, fail on missing `Content-Length`, raw-byte size check, maximum download size, temp file in `data/raw/` deleted on failure (M1 download); ISBN API redirects and work-key format check (M2); scope-aware CTE resolution with normalised names, temp-directory limit, extension autoload off (M4 agent).
+- Next: M1 task 2, download the ratings and reading log dumps.
+
 ## 2026-12-13 (session 4)
 - Done: ran both local reviewers on PR 1 (0 blockers, 4 should-fix, 4 nits across the two). Applied the owner's choices: hatchling pinned to 1.33.0, Python pinned to 3.12.16 in `.python-version`, two-week cooldown for all dependencies via `exclude-newer` (ruff 0.17.7 -> 0.17.6), plus a docstring and a version fallback.
 - Learned: `uv.lock` does not lock build dependencies; `.python-version` with only `3.12` lets CI pick any patch release. Stacked PRs must be merged bottom-up, or the upper one lands in the lower branch instead of `main`.
