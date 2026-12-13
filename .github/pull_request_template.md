@@ -32,7 +32,7 @@
 -
 
 ## Documentation
-- [ ] `docs/milestones.md` ticked
+- [ ] `docs/milestones.md` ticked, or no task finished
 - [ ] `spec.md` updated, or no behaviour change
 - [ ] ADR added, or no new decision
 - [ ] `README.md` updated, or setup unchanged

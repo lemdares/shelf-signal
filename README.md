@@ -16,7 +16,7 @@ uv run shelf-signal --version
 ```
 
 ## Contributing workflow
-Each change is a small pull request. CI runs lint, tests and a secret scan, and two local AI reviewers check quality and security before the pull request is opened. See [ADR 0008](docs/decisions/0008-pull-request-review.md).
+Each change is a small, reviewed pull request: see [spec section 8](spec.md#8-orchestration-and-ci) and [ADR 0008](docs/decisions/0008-pull-request-review.md).
 
 ## Documentation
 | Document | Answers |

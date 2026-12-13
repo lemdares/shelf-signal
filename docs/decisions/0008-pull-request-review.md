@@ -4,7 +4,7 @@ Status: Accepted
 Date: 2026-12-13
 
 ## Context
-Every task lands as a small pull request. Reviews should be repeatable and cover code quality and security, including project rules a generic reviewer does not know: personal data stays local (ADR 0004), the agent's SQL safety rules (ADR 0005, spec section 6), and documents matching the code (`CLAUDE.md`). Spec section 8 says CI does not call the model API, and the only expected cost is model API usage with a monthly limit.
+Every task lands as a small pull request. Reviews should be repeatable and cover code quality and security, including project rules a generic reviewer does not know: personal data stays local (ADR 0004), the agent's SQL safety rules (ADR 0005, spec section 6), and documents matching the code (`CLAUDE.md`). Spec section 8 says CI does not call the model API, and [intent.md](../../intent.md) says the only expected cost is model API usage with a monthly limit.
 
 ## Options
 - Plain CI checks only (lint, tests, secret scan): free and deterministic, but no review of logic or project rules

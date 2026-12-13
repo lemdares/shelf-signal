@@ -116,6 +116,8 @@ eval/               evaluation questions and runner
 tests/              tests and made-up fixtures
 docs/               decisions, milestones, journal
 data/               local only, ignored by git
+.github/            CI workflow and pull request template
+.claude/agents/     local AI review prompts
 ```
 
 ## 10. Acceptance criteria
