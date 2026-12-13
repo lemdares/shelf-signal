@@ -14,12 +14,9 @@ Date: 2026-12-13
 - Marts materialised as tables and copied into a separate `data/agent.duckdb`, plus SQL parsing: two layers of protection
 
 ## Decision
-dbt materialises marts as tables. After `dbt build`, the marts are copied into `data/agent.duckdb`, which contains nothing else. The agent's query runner then applies these rules:
-- **Database file:** `agent.duckdb` is built under a temporary name and renamed into place only when complete. A test checks that its tables are exactly the mart allowlist.
-- **Connection:** read-only, with `enable_external_access=false` and `lock_configuration=true` set in the connection config at connect time, plus `memory_limit` and `threads` limits.
-- **Parsing:** exactly one `SELECT` statement. After CTE names are resolved, every table reference must be an allowlisted mart table. Table functions (such as `read_csv`, `read_parquet`, `glob`, `duckdb_*()`) and string-literal table references are rejected.
-- **Limits:** the timeout is enforced with `connection.interrupt()` from a timer, because DuckDB has no statement timeout. The row limit is enforced with `fetchmany(limit + 1)`, not by rewriting the SQL.
-- **Untrusted results:** query results come from data anyone can edit on Open Library. The model gets no tool other than this runner, and control characters are stripped before printing.
+dbt materialises marts as tables. After `dbt build`, the marts are copied into `data/agent.duckdb`, which contains nothing else. The agent opens that file read-only with external access disabled, and checks each query before running it. Two layers: the SQL check limits what a query may read, and the separate file limits what any query can see.
+
+The detailed rules are in spec section 6, so they can grow as the agent is built without a new ADR.
 
 ## Consequences
 Even a query that slips past the parser can only see marts. The pipeline gains one copy step, and `data/agent.duckdb` must be rebuilt after each `dbt build`. Marts use more disk space as tables. This refines ADR 0005; it does not replace it.

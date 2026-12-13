@@ -15,6 +15,7 @@ Plan assumes 3 to 6 hours per week from 14 December 2026. Dates are targets; mov
 - [ ] Ingest works and authors, filtered to active and ISBN-matched ones
 - [ ] Set up dbt project and staging models
 - [ ] Match remaining books by title and author in dbt
+- [ ] Record the match rate and decide ADR 0006
 - [ ] Build intermediate models and marts
 - [ ] Add tests and descriptions
 - [ ] Add lineage graph to README

@@ -8,7 +8,7 @@ Version 0.2, 2026-12-13. Implements [intent.md](intent.md). Update this file in 
 Open Library dumps ─┐
                     ├─> ingest (Python) ─> Parquet ─> dbt on DuckDB ─> marts ─> agent.duckdb ─> agent (CLI)
 Goodreads CSV ──────┘
-                         Airflow runs ingest and dbt monthly
+                         Airflow runs the pipeline monthly (section 8)
 ```
 
 ## 2. Stack
@@ -100,28 +100,31 @@ Usage: `shelf-signal ask "Which authors gained the most readers last year?"`
 
 Steps: read mart descriptions, write SQL, check it, run it, answer, and show the SQL.
 
-Safety rules (full list and reasons in [ADR 0010](docs/decisions/0010-agent-database.md)):
-- The agent queries only `data/agent.duckdb`, a separate file holding only mart tables, opened read-only with external access disabled and configuration locked.
-- SQL is parsed before it runs: exactly one `SELECT`, reading only allowlisted mart tables, no table functions or file paths.
-- Row limit, query timeout and memory limit, enforced in code.
-- Query results are untrusted data: the agent has no tool other than the guarded SQL runner, and control characters are stripped before printing.
+Safety rules (why: [ADR 0010](docs/decisions/0010-agent-database.md)):
+- **Mart allowlist:** the dbt models under `dbt/models/marts/`. The SQL check and the agent database build both read it from there.
+- **Agent database:** `data/agent.duckdb` holds only the mart tables. It is built under a temporary name. Before the rename, the build checks that the catalog holds exactly the allowlisted tables and nothing else (no views, macros, sequences or attached databases). A test checks the same on sample data.
+- **Connection:** read-only, with `enable_external_access=false` and `lock_configuration=true` set in the connection config at connect time, plus `memory_limit` and `threads` limits.
+- **SQL check:** exactly one `SELECT` statement. After CTE names are resolved, every table reference must be an allowlisted mart table. Table functions (such as `read_csv`, `read_parquet`, `glob`, `duckdb_*()`) and string-literal table references are rejected.
+- **Limits:** the timeout is enforced with `connection.interrupt()` from a timer, because DuckDB has no statement timeout. The row limit is enforced with `fetchmany(limit + 1)`, not by rewriting the SQL.
+- **Model calls:** at most 3 per question (first try and 2 repairs after a failed check), each with a fixed `max_tokens` set in `.env`, enforced in code. Eval runs follow the same cap.
+- **Untrusted results:** query results come from data anyone can edit on Open Library. The model gets no tool other than the guarded SQL runner, and control characters are stripped before printing.
 - If the data cannot answer the question, say so.
 - Answers about readers follow the [definition in section 3](#readers).
 - API key in `.env`, never committed
 
 ## 7. Evaluation
 - `eval/questions.yaml` holds 20 to 30 questions with reference SQL, including some that should be refused.
-- Run against the made-up fixture data only, so the expected results do not change ([ADR 0004](docs/decisions/0004-personal-data-stays-local.md)). Committed eval files and published results contain no rows from my real export.
+- Run against the made-up fixture data only, so the expected results do not change ([ADR 0004](docs/decisions/0004-personal-data-stays-local.md)). The eval runner builds its own fixture database and refuses to run against `data/agent.duckdb`. Committed eval files and published results contain no rows from my real export.
 - A question passes when the agent's result set matches the reference:
   - Row order is ignored, unless the question is marked `ordered: true`.
   - Floats are rounded to 2 decimal places before comparing.
   - Column names are not compared; column order and values are. Extra or missing columns fail.
-  - Reference SQL for top-N questions breaks ties, so the expected rows are unique.
+  - Top-N questions state the tie-break in the question text (for example "top 5 by readers, ties by title"), and the reference SQL uses it.
   - A question marked `should_refuse: true` passes only if the agent refuses. Any other question fails if it refuses.
 - Target: 80% or better. Publish the real score, the model used and the date.
 
 ## 8. Orchestration and CI
-- Airflow DAG: download, convert, `dbt build`, copy marts to `data/agent.duckdb`. Monthly, with retries.
+- Airflow DAG, in this order: download dumps; ingest the Goodreads export and run the ISBN lookup (cached); convert and filter to Parquet; `dbt build`; copy marts to `data/agent.duckdb`. Monthly, with retries.
 - CI on every pull request: ruff, pytest, a gitleaks secret scan, and from milestone 3 `dbt build` on the made-up sample data.
 - Before each pull request, two local AI reviewers check quality and security. They are not part of CI. See [ADR 0008](docs/decisions/0008-pull-request-review.md).
 - CI does not download full dumps or call the model API.
