@@ -102,7 +102,8 @@ Safety rules:
 
 ## 8. Orchestration and CI
 - Airflow DAG: download, convert, `dbt build`. Monthly, with retries.
-- CI on every pull request: ruff, pytest, `dbt build` on the made-up sample data.
+- CI on every pull request: ruff, pytest, a gitleaks secret scan, and from milestone 3 `dbt build` on the made-up sample data.
+- Before each pull request, two local AI reviewers check quality and security. They are not part of CI. See [ADR 0008](docs/decisions/0008-pull-request-review.md).
 - CI does not download full dumps or call the model API.
 
 ## 9. Repository layout
@@ -115,6 +116,8 @@ eval/               evaluation questions and runner
 tests/              tests and made-up fixtures
 docs/               decisions, milestones, journal
 data/               local only, ignored by git
+.github/            CI workflow and pull request template
+.claude/agents/     local AI review prompts
 ```
 
 ## 10. Acceptance criteria

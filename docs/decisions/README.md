@@ -11,3 +11,4 @@ One file per decision. Copy [0000-template.md](0000-template.md). Statuses: Prop
 | [0005](0005-agent-reads-marts-only.md) | Agent reads marts only | Accepted |
 | [0006](0006-goodreads-matching.md) | How to match Goodreads books | Proposed |
 | [0007](0007-uv-and-python-3-12.md) | uv and Python 3.12 | Accepted |
+| [0008](0008-pull-request-review.md) | How pull requests are checked and reviewed | Accepted |
