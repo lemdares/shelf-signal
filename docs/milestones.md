@@ -3,7 +3,7 @@
 Plan assumes 3 to 6 hours per week from 14 December 2026. Dates are targets; move them when needed and note why in the journal.
 
 ## M1 Ingest (target 27 Dec 2026)
-- [ ] Set up repo, Python environment, ruff and pytest
+- [x] Set up repo, Python environment, ruff and pytest
 - [ ] Download ratings and reading log dumps
 - [ ] Profile them: row counts, date range, shelf values, rating scale
 - [ ] Write Parquet partitioned by snapshot date
@@ -20,7 +20,7 @@ Plan assumes 3 to 6 hours per week from 14 December 2026. Dates are targets; mov
 
 ## M3 Automate (target 31 Jan 2027)
 - [ ] Made-up fixture data
-- [ ] GitHub Actions workflow
+- [ ] GitHub Actions workflow: add `dbt build` on fixture data (lint, tests and secret scan already run since M1, [ADR 0008](decisions/0008-pull-request-review.md))
 - [ ] Airflow in Docker and monthly DAG
 
 ## M4 Agent (target 21 Feb 2027)

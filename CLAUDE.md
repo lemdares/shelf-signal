@@ -11,6 +11,8 @@ Also read the latest entry in `docs/journal.md` and the index in `docs/decisions
 - Work on one task from the current milestone at a time.
 - Show a short plan and wait for my approval before writing code.
 - Use a branch and a small pull request per task.
+- Before opening a pull request, run the `quality-reviewer` and `security-reviewer` subagents in parallel on the branch. Fix each finding or explain why not, and record both in the pull request ([ADR 0008](docs/decisions/0008-pull-request-review.md)).
+- Fill in every section of `.github/pull_request_template.md` with real commands and results.
 - Explain new concepts briefly. I need to be able to defend this code in an interview.
 - If the spec is wrong or unclear, say so and propose a change. Do not silently work around it.
 

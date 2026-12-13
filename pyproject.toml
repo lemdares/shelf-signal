@@ -1,0 +1,43 @@
+[project]
+name = "shelf-signal"
+version = "0.1.0"
+description = "A small data platform about books and reading habits, with a plain-English question agent."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[project.scripts]
+shelf-signal = "shelf_signal.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[build-system]
+# Build dependencies are not covered by uv.lock, so the backend is pinned here (ADR 0007).
+# hatchling's own dependencies are bounded only by exclude-newer below.
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shelf_signal"]
+
+[tool.uv]
+# CI pins the lowest version in this range; local installs may be newer.
+required-version = ">=0.13.10,<0.14"
+# Two-week cooldown: ignore releases uploaded after this date when locking (ADR 0007).
+# Move it forward deliberately when updating dependencies.
+exclude-newer = "2026-11-29T00:00:00Z"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/F: pycodestyle and pyflakes basics; I: import order; UP: modern syntax; B: likely bugs
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
