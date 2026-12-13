@@ -12,7 +12,7 @@ The export identifies books by title, author and sometimes ISBN. The works dump 
 - Title and author only: simple, more wrong matches
 
 ## Proposed decision
-API lookup by ISBN with a local cache, then title and author as fallback. Send a User-Agent with contact details and respect the rate limit.
+API lookup by ISBN with a local cache, then title and author as fallback. Send a User-Agent with contact details read from `.env`, never committed, and respect the rate limit.
 
 ## Consequences
 Record the match rate. Move to the editions dump if it is too low.
