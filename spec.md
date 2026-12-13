@@ -15,7 +15,8 @@ Goodreads CSV ──────┘
 
 | Part | Choice |
 |------|--------|
-| Language | Python |
+| Language | Python 3.12 |
+| Package manager | uv, with `uv.lock` committed ([ADR 0007](docs/decisions/0007-uv-and-python-3-12.md)) |
 | Storage and query engine | Parquet files and DuckDB |
 | Transformation | dbt Core with dbt-duckdb |
 | Orchestration | Airflow in Docker |

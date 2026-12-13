@@ -2,7 +2,18 @@
 
 A small data platform about books and reading habits, with an agent that answers questions in plain English.
 
-**Status:** planning. Nothing is runnable yet.
+**Status:** milestone 1 in progress. The Python project is set up; ingestion is not built yet.
+
+## Setup
+Requires [uv](https://docs.astral.sh/uv/). It installs the pinned Python version itself.
+
+```bash
+uv sync                    # create .venv with exact versions from uv.lock
+uv run pytest              # run tests
+uv run ruff check .        # lint
+uv run ruff format .       # format
+uv run shelf-signal --version
+```
 
 ## Documentation
 | Document | Answers |
