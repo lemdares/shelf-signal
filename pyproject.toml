@@ -12,11 +12,12 @@ shelf-signal = "shelf_signal.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
-    "ruff>=0.17.7",
+    "ruff>=0.17.6",
 ]
 
 [build-system]
-requires = ["hatchling"]
+# Build dependencies are not covered by uv.lock, so the backend is pinned here (ADR 0007).
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
@@ -25,6 +26,9 @@ packages = ["src/shelf_signal"]
 [tool.uv]
 # CI pins the lowest version in this range; local installs may be newer.
 required-version = ">=0.13.10,<0.14"
+# Two-week cooldown: ignore releases uploaded after this date when locking (ADR 0007).
+# Move it forward deliberately when updating dependencies.
+exclude-newer = "2026-11-29T00:00:00Z"
 
 [tool.ruff]
 line-length = 100

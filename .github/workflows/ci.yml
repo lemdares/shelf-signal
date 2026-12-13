@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false # PR code never needs the token
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.10" # oldest uv in [tool.uv] required-version; releases under two weeks old are avoided
+          version: "0.13.10" # oldest uv in [tool.uv] required-version; two-week cooldown, see ADR 0007
       - name: Install exact locked dependencies
         run: uv sync --locked
       - name: Lint
