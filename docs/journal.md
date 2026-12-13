@@ -15,7 +15,7 @@ Template:
 ## 2026-12-13 (session 5)
 - Done: spec 0.2 with the six accepted proposals from the first spec review: snapshot date from the dated dump filename ([ADR 0009](decisions/0009-snapshot-date.md)), M1 DuckDB views, separate marts-only agent database ([ADR 0010](decisions/0010-agent-database.md)), works filter keeps my matched books, ISBN lookup through the API with contact details from `.env`, and an exact eval pass rule. Also: "readers" are shelf entries.
 - Learned: `_latest` URLs redirect to dated files on archive.org (checked 2026-12-13: snapshot 2026-11-30, ratings 9.5 MB and reading log 128 MB compressed). `Last-Modified` is the upload date (2026-12-03), not the dump date.
-- Problems: none.
+- Problems: both reviewers found gaps (0 blockers, 12 should-fix, 5 nits). The owner chose: ISBN lookup in Python before works ingest, views over all snapshots, ADR 0006 stays Proposed, and all four hardening areas added now (download safety, agent SQL guard, ISBN privacy, eval rules). M2 tasks reordered to match.
 - Next: M1 task 2, download the ratings and reading log dumps.
 
 ## 2026-12-13 (session 4)

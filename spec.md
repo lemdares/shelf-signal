@@ -6,7 +6,7 @@ Version 0.2, 2026-12-13. Implements [intent.md](intent.md). Update this file in 
 
 ```
 Open Library dumps ─┐
-                    ├─> ingest (Python) ─> Parquet ─> dbt on DuckDB ─> marts ─> agent (CLI)
+                    ├─> ingest (Python) ─> Parquet ─> dbt on DuckDB ─> marts ─> agent.duckdb ─> agent (CLI)
 Goodreads CSV ──────┘
                          Airflow runs ingest and dbt monthly
 ```
@@ -36,11 +36,11 @@ Pin exact versions when the project is set up, not from memory.
 | Works (about 2.9 GB) | https://openlibrary.org/data/ol_dump_works_latest.txt.gz | type, key, revision, last_modified, JSON |
 | Authors (about 0.5 GB) | https://openlibrary.org/data/ol_dump_authors_latest.txt.gz | type, key, revision, last_modified, JSON |
 
-Each `_latest` URL redirects to a dated file on archive.org, for example `ol_dump_2026-11-30/ol_dump_ratings_2026-11-30.txt.gz`. That date is the snapshot date ([ADR 0009](docs/decisions/0009-snapshot-date.md)). Downloads come only from `openlibrary.org` and `archive.org` over HTTPS.
+Each `_latest` URL redirects to a dated file on archive.org, for example `ol_dump_2026-11-30/ol_dump_ratings_2026-11-30.txt.gz`. That date is the snapshot date ([ADR 0009](docs/decisions/0009-snapshot-date.md)). Download rules are in section 4.
 
 Known limits:
 - Ratings and reading log rows have **no user ID**. "People who liked X also liked Y" is not possible.
-- Without user IDs, a "reader" is a shelf entry, not a person. Counts of readers are counts of shelf entries, and answers must say so.
+- <a id="readers"></a>Without user IDs, a "reader" is a shelf entry, not a person. Counts of readers are counts of shelf entries, and answers must say so. Which shelves count as reading is decided after the milestone 1 shelf profiling.
 - The download page does not list the shelf values. Profile them in milestone 1.
 - The download page does not state a license. Do not republish raw data.
 
@@ -50,11 +50,14 @@ Expected columns include Title, Author, ISBN13, My Rating, Date Read, Date Added
 Drop review text and private notes at ingest.
 
 ## 4. Ingestion
-- Resolve the `_latest` redirect to get the dated filename and the snapshot date. If `data/raw/<dated filename>` already exists, skip the download.
+- Download safety:
+  - Follow redirects one hop at a time, at most 5 hops. Every hop must use HTTPS, and its host must be exactly `openlibrary.org` or `archive.org`, or end with `.archive.org`. Any other hop fails the download.
+  - The dated filename is the last path segment of the final URL. It must fully match `^ol_dump_(ratings|reading-log|works|authors)_(\d{4}-\d{2}-\d{2})\.txt\.gz$`, the dataset in it must be the one requested, the date must be a real date, and the resolved path must stay inside `data/raw/`. Otherwise fail.
+  - Download to a temporary name, check the size against `Content-Length`, then rename to the dated filename. Skip the download only if the dated file already exists.
 - Write Parquet to `data/parquet/<dataset>/snapshot_date=YYYY-MM-DD/`.
 - Each dump is a full snapshot. Re-running a snapshot replaces its partition and never appends.
-- Load into DuckDB: `data/shelf_signal.duckdb` holds views over the Parquet files, one per dataset. Re-running rebuilds the views; row counts per snapshot stay the same.
-- Keep only works and authors that appear in ratings or the reading log, plus works matched to my Goodreads export, and their authors.
+- Load into DuckDB: `data/shelf_signal.duckdb` holds one view per dataset over all its snapshots, with hive partitioning so each row has `snapshot_date`. Staging models use the latest snapshot; older ones stay available for comparisons. Paths are relative to the repository root. dbt uses the same file as its target database. Re-running rebuilds the views; row counts per snapshot stay the same.
+- Keep only works and authors that appear in ratings or the reading log, plus works found by the ISBN lookup for my Goodreads export (section 5), and their authors.
 - Log row counts in and out, and rejected rows.
 - Fail loudly if a column is missing or a dataset is empty.
 
@@ -82,7 +85,12 @@ Tests: unique and not-null keys, relationships between facts and dimensions, rat
 Every mart model and column has a description, because the agent reads them.
 
 ### Goodreads matching
-Match on ISBN13 first, then on normalised title and author. The works dump has no ISBNs, so the ISBN step looks up works through the Open Library API, with a local cache. The User-Agent contact details come from `.env` and are never committed. See [ADR 0006](docs/decisions/0006-goodreads-matching.md). Report the match rate in the README.
+Match on ISBN13 first, then on normalised title and author. The approach is still proposed in [ADR 0006](docs/decisions/0006-goodreads-matching.md) and is decided in milestone 2:
+- The works dump has no ISBNs, so the ISBN step looks up works through the Open Library API, in Python, before the works dump is ingested. Its work keys feed the works filter in section 4.
+- The title and author fallback runs in dbt (`int_goodreads_matched`) against the filtered works. A book with no ISBN match and no Open Library ratings or shelf entries stays unmatched.
+- The lookup sends my ISBNs to `openlibrary.org` over HTTPS, with contact details from `.env` that are never committed. Its cache lives under `data/private/`.
+
+Report the match rate in the README.
 
 ### Recommendations
 Candidates are unread works that share an author or subject with books I rated 4 or 5. Rank them by rating count and average. Each row stores the reason it was picked. The agent explains the reason and does not invent one.
@@ -92,27 +100,28 @@ Usage: `shelf-signal ask "Which authors gained the most readers last year?"`
 
 Steps: read mart descriptions, write SQL, check it, run it, answer, and show the SQL.
 
-Safety rules ([ADR 0010](docs/decisions/0010-agent-database.md)):
-- Marts are materialised as tables. After `dbt build`, they are copied into a separate `data/agent.duckdb` that contains only marts.
-- The agent opens `data/agent.duckdb` read-only, with external file and network access disabled.
-- SQL is parsed before it runs: exactly one `SELECT` statement, reading only mart tables
-- Row limit and query timeout
-- If the data cannot answer the question, say so
-- Answers about "readers" say that they count shelf entries, not people
+Safety rules (full list and reasons in [ADR 0010](docs/decisions/0010-agent-database.md)):
+- The agent queries only `data/agent.duckdb`, a separate file holding only mart tables, opened read-only with external access disabled and configuration locked.
+- SQL is parsed before it runs: exactly one `SELECT`, reading only allowlisted mart tables, no table functions or file paths.
+- Row limit, query timeout and memory limit, enforced in code.
+- Query results are untrusted data: the agent has no tool other than the guarded SQL runner, and control characters are stripped before printing.
+- If the data cannot answer the question, say so.
+- Answers about readers follow the [definition in section 3](#readers).
 - API key in `.env`, never committed
 
 ## 7. Evaluation
 - `eval/questions.yaml` holds 20 to 30 questions with reference SQL, including some that should be refused.
-- Run against a fixed test dataset so the expected results do not change.
+- Run against the made-up fixture data only, so the expected results do not change ([ADR 0004](docs/decisions/0004-personal-data-stays-local.md)). Committed eval files and published results contain no rows from my real export.
 - A question passes when the agent's result set matches the reference:
-  - Row order is ignored, unless the question asks for an order.
+  - Row order is ignored, unless the question is marked `ordered: true`.
   - Floats are rounded to 2 decimal places before comparing.
-  - Column names are not compared; column order and values are.
-  - A question marked `should_refuse` passes only if the agent refuses. Any other question fails if it refuses.
+  - Column names are not compared; column order and values are. Extra or missing columns fail.
+  - Reference SQL for top-N questions breaks ties, so the expected rows are unique.
+  - A question marked `should_refuse: true` passes only if the agent refuses. Any other question fails if it refuses.
 - Target: 80% or better. Publish the real score, the model used and the date.
 
 ## 8. Orchestration and CI
-- Airflow DAG: download, convert, `dbt build`. Monthly, with retries.
+- Airflow DAG: download, convert, `dbt build`, copy marts to `data/agent.duckdb`. Monthly, with retries.
 - CI on every pull request: ruff, pytest, a gitleaks secret scan, and from milestone 3 `dbt build` on the made-up sample data.
 - Before each pull request, two local AI reviewers check quality and security. They are not part of CI. See [ADR 0008](docs/decisions/0008-pull-request-review.md).
 - CI does not download full dumps or call the model API.

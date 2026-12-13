@@ -11,9 +11,10 @@ Plan assumes 3 to 6 hours per week from 14 December 2026. Dates are targets; mov
 - [ ] Decide whether the dates support trend questions, and record it
 
 ## M2 Model (target 17 Jan 2027)
-- [ ] Ingest works and authors, filtered to active ones
+- [ ] Ingest the Goodreads export and look up ISBNs through the API (cached)
+- [ ] Ingest works and authors, filtered to active and ISBN-matched ones
 - [ ] Set up dbt project and staging models
-- [ ] Ingest the Goodreads export and match it to works
+- [ ] Match remaining books by title and author in dbt
 - [ ] Build intermediate models and marts
 - [ ] Add tests and descriptions
 - [ ] Add lineage graph to README

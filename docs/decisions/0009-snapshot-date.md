@@ -12,7 +12,7 @@ Parquet is written to `snapshot_date=YYYY-MM-DD/` partitions, and re-running a s
 - Date in the dated filename the redirect points to: matches Open Library's own name for the dump
 
 ## Decision
-Resolve the `_latest` redirect and take the date from the dated filename. Store the file under that name in `data/raw/` and skip the download if it already exists.
+Resolve the `_latest` redirect and take the date from the dated filename. The filename is network input, so it is validated against a strict pattern before use (spec section 4). Download to a temporary name and rename to the dated filename only when complete; skip the download if the dated file already exists.
 
 ## Consequences
 Re-runs within a month are idempotent and need no download. Ingestion depends on the redirect and filename pattern; if either changes, ingestion must fail loudly rather than guess a date.
