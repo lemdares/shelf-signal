@@ -1,0 +1,12 @@
+# Decision records
+
+One file per decision. Copy [0000-template.md](0000-template.md). Statuses: Proposed, Accepted, Superseded.
+
+| ADR | Decision | Status |
+|-----|----------|--------|
+| [0001](0001-duckdb-and-dbt.md) | DuckDB and dbt Core | Accepted |
+| [0002](0002-airflow.md) | Airflow for orchestration | Accepted |
+| [0003](0003-monthly-dumps.md) | Monthly dumps as the main source | Accepted |
+| [0004](0004-personal-data-stays-local.md) | Personal data stays local | Accepted |
+| [0005](0005-agent-reads-marts-only.md) | Agent reads marts only | Accepted |
+| [0006](0006-goodreads-matching.md) | How to match Goodreads books | Proposed |

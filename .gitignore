@@ -1,0 +1,25 @@
+# Data and personal files
+data/
+*.duckdb
+*.parquet
+*.csv
+!tests/fixtures/*.csv
+goodreads_library_export*
+
+# Secrets
+.env
+
+# Python and tools
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# dbt and Airflow
+dbt/target/
+dbt/dbt_packages/
+logs/
+
+# Windows download markers and DuckDB write-ahead log
+*:Zone.Identifier
+*.duckdb.wal
