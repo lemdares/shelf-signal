@@ -6,8 +6,9 @@ data/
 !tests/fixtures/*.csv
 goodreads_library_export*
 
-# Secrets
+# Secrets and local tool settings
 .env
+.claude/settings.local.json
 
 # Python and tools
 .venv/
