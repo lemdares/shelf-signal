@@ -14,3 +14,4 @@ One file per decision. Copy [0000-template.md](0000-template.md). Statuses: Prop
 | [0008](0008-pull-request-review.md) | How pull requests are checked and reviewed | Accepted |
 | [0009](0009-snapshot-date.md) | Snapshot date from the dated dump filename | Accepted |
 | [0010](0010-agent-database.md) | Separate marts-only database for the agent | Accepted |
+| [0011](0011-httpx.md) | httpx as the HTTP client | Accepted |
