@@ -41,7 +41,6 @@ FILENAME_RE = re.compile(
     r"^ol_dump_(ratings|reading-log|works|authors)_(\d{4}-\d{2}-\d{2})\.txt\.gz$"
 )
 USER_AGENT = f"shelf-signal/{__version__} (+https://github.com/lemdares/shelf-signal)"
-CHUNK_SIZE = 1024**2
 # The httpx timeout applies per read, so a server sending a trickle of bytes could
 # keep a download alive for hours. This caps the whole file. 2026-12-16: 128 MB took ~4 min.
 MAX_SECONDS_PER_FILE = 60 * 60
@@ -165,7 +164,9 @@ def _save(response: httpx.Response, url: httpx.URL, dataset: str, raw_dir: Path)
         started = _clock()
         with os.fdopen(fd, "wb") as out:
             # iter_raw: bytes as sent, not decoded, so they match Content-Length.
-            for chunk in response.iter_raw(CHUNK_SIZE):
+            # No chunk size: httpx would otherwise hold bytes back until a full chunk
+            # arrived, and a trickling server would never reach the checks below.
+            for chunk in response.iter_raw():
                 received += len(chunk)
                 if received > expected:
                     raise DownloadError(f"{filename}: received more than {expected} bytes")

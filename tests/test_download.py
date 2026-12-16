@@ -262,6 +262,30 @@ def test_slow_download_fails_after_time_limit(
     assert leftovers(tmp_path) == []
 
 
+def test_trickling_server_hits_time_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A server sending a few bytes at a time never fills a large chunk; the time
+    # limit must still be checked on every read, not only on full chunks.
+    pieces = [BODY[i : i + 5] for i in range(0, len(BODY), 5)]
+    reads = 0
+
+    class Trickle(httpx.SyncByteStream):
+        def __iter__(self):
+            nonlocal reads
+            for piece in pieces:
+                reads += 1
+                yield piece
+
+    clock = iter(range(0, 10**6, 1000))  # each clock reading is 1000 s later
+    monkeypatch.setattr(dl, "_clock", lambda: next(clock))
+    final = lambda: httpx.Response(  # noqa: E731
+        200, headers={"content-length": str(len(BODY))}, stream=Trickle()
+    )
+    with pytest.raises(dl.DownloadError, match="minutes"):
+        dl.download(("ratings",), tmp_path, routes(chain(final)))
+    assert reads < len(pieces)  # stopped before the body was finished
+    assert leftovers(tmp_path) == []
+
+
 def test_network_error_during_body_leaves_no_files(tmp_path: Path) -> None:
     class Breaks(httpx.SyncByteStream):
         def __iter__(self):
