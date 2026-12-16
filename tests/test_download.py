@@ -3,6 +3,7 @@
 import datetime as dt
 import gzip
 from collections.abc import Callable
+from itertools import pairwise
 from pathlib import Path
 
 import httpx
@@ -82,11 +83,23 @@ def test_second_run_skips_existing_file(tmp_path: Path) -> None:
     assert result.path.read_bytes() == BODY
 
 
-def test_counts_raw_bytes_even_with_gzip_content_encoding(tmp_path: Path) -> None:
-    # Content-Length counts bytes as sent; httpx must not unpack them before the size check.
+def test_asks_for_unencoded_files(tmp_path: Path) -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers["accept-encoding"])
+        return chain(file_response)[str(request.url)]()
+
+    dl.download(("ratings",), tmp_path, httpx.MockTransport(handler))
+    assert set(sent) == {"identity"}
+
+
+def test_rejects_encoded_response(tmp_path: Path) -> None:
+    # A mirror gzipping the already-gzipped dump would save a double-compressed file.
     final = lambda: file_response(**{"content-encoding": "gzip"})  # noqa: E731
-    [result] = dl.download(("ratings",), tmp_path, routes(chain(final)))
-    assert result.path.read_bytes() == BODY
+    with pytest.raises(dl.DownloadError, match="Content-Encoding"):
+        dl.download(("ratings",), tmp_path, routes(chain(final)))
+    assert leftovers(tmp_path) == []
 
 
 def test_sends_user_agent_without_personal_details(tmp_path: Path) -> None:
@@ -134,14 +147,37 @@ def test_accepts_explicit_default_port(tmp_path: Path) -> None:
     assert result.path.exists()
 
 
-def test_rejects_too_many_redirects(tmp_path: Path) -> None:
-    hops = [f"https://archive.org/hop{i}" for i in range(dl.MAX_HOPS + 1)]
-    table = {LATEST: lambda: redirect(hops[0])}
-    for here, there in zip(hops, hops[1:], strict=False):
-        table[here] = lambda there=there: redirect(there)
-    table[hops[-1]] = lambda: redirect("https://archive.org/one-too-many")
+def redirect_chain(n: int) -> dict:
+    """LATEST plus n redirects in total, the last one landing on the dated file."""
+    urls = [LATEST] + [f"https://archive.org/hop{i}" for i in range(1, n)] + [ITEM]
+    table = {here: (lambda there=there: redirect(there)) for here, there in pairwise(urls)}
+    table[ITEM] = file_response
+    return table
+
+
+def test_allows_exactly_max_redirects(tmp_path: Path) -> None:
+    [result] = dl.download(("ratings",), tmp_path, routes(redirect_chain(dl.MAX_HOPS)))
+    assert result.path.exists()
+
+
+def test_rejects_one_redirect_too_many(tmp_path: Path) -> None:
     with pytest.raises(dl.DownloadError, match="redirects"):
-        dl.download(("ratings",), tmp_path, routes(table))
+        dl.download(("ratings",), tmp_path, routes(redirect_chain(dl.MAX_HOPS + 1)))
+
+
+def test_follows_relative_redirect(tmp_path: Path) -> None:
+    final_url = "https://openlibrary.org/data/ol_dump_ratings_2026-11-30.txt.gz"
+    transport = routes(
+        {LATEST: lambda: redirect("ol_dump_ratings_2026-11-30.txt.gz"), final_url: file_response}
+    )
+    [result] = dl.download(("ratings",), tmp_path, transport)
+    assert result.path.exists()
+
+
+def test_rejects_malformed_redirect(tmp_path: Path) -> None:
+    # httpx itself may reject the Location first; either way it must be a DownloadError.
+    with pytest.raises(dl.DownloadError, match="(?i)location"):
+        dl.download(("ratings",), tmp_path, routes({LATEST: lambda: redirect("https://[::1/x")}))
 
 
 def test_rejects_redirect_without_location(tmp_path: Path) -> None:
@@ -194,6 +230,15 @@ def test_rejects_unknown_dataset(tmp_path: Path) -> None:
     [
         (lambda: file_response(length="omit"), "Content-Length"),
         (lambda: file_response(length="abc"), "Content-Length"),
+        (  # superscript two: str.isdigit() accepts it, int() does not
+            lambda: httpx.Response(
+                200,
+                headers=[(b"content-length", "\u00b2".encode())],
+                stream=httpx.ByteStream(BODY),
+            ),
+            "Content-Length",
+        ),
+        (lambda: file_response(body=b"", length="0"), "empty"),
         (lambda: file_response(length=str(len(BODY) + 10)), "received"),  # cut short
         (lambda: file_response(length=str(len(BODY) - 10)), "more than"),  # too long
         (lambda: file_response(length=str(dl.MAX_BYTES["ratings"] + 1)), "limit"),
@@ -204,6 +249,16 @@ def test_size_problems_fail_and_leave_no_files(
 ) -> None:
     with pytest.raises(dl.DownloadError, match=message):
         dl.download(("ratings",), tmp_path, routes(chain(final)))
+    assert leftovers(tmp_path) == []
+
+
+def test_slow_download_fails_after_time_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticks = iter([0, dl.MAX_SECONDS_PER_FILE + 1])  # start, then first chunk "an hour later"
+    monkeypatch.setattr(dl, "_clock", lambda: next(ticks))
+    with pytest.raises(dl.DownloadError, match="minutes"):
+        dl.download(("ratings",), tmp_path, routes(chain(file_response)))
     assert leftovers(tmp_path) == []
 
 

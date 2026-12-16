@@ -15,4 +15,4 @@ Downloading the dumps needs an HTTP client that lets the code check every redire
 httpx, pinned to an exact version in `pyproject.toml` (0.29.0 at the time of writing; `uv.lock` holds the exact versions of it and its dependencies).
 
 ## Consequences
-Downloads and their safety rules are tested fully offline in CI. The project gains six locked packages (httpx and its dependencies). httpx also supports async, which this project does not use.
+Downloads and their safety rules are tested fully offline in CI. httpx brings its own dependencies; `uv.lock` lists them with exact versions and hashes. httpx also supports async, which this project does not use.

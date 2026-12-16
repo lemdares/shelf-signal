@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,9 +28,10 @@ LATEST_URL = "https://openlibrary.org/data/ol_dump_{dataset}_latest.txt.gz"
 
 # Datasets this command accepts, with a maximum size of about 10x the size seen
 # on 2026-12-13 (ratings 9.5 MB, reading log 128 MB). Works and authors come in M2.
+MB = 10**6
 MAX_BYTES = {
-    "ratings": 100 * 1024**2,
-    "reading-log": 1536 * 1024**2,
+    "ratings": 100 * MB,
+    "reading-log": 1500 * MB,
 }
 DEFAULT_DATASETS = tuple(MAX_BYTES)
 
@@ -40,6 +42,10 @@ FILENAME_RE = re.compile(
 )
 USER_AGENT = f"shelf-signal/{__version__} (+https://github.com/lemdares/shelf-signal)"
 CHUNK_SIZE = 1024**2
+# The httpx timeout applies per read, so a server sending a trickle of bytes could
+# keep a download alive for hours. This caps the whole file. 2026-12-16: 128 MB took ~4 min.
+MAX_SECONDS_PER_FILE = 60 * 60
+_clock = time.monotonic  # replaced in tests
 
 
 class DownloadError(Exception):
@@ -48,6 +54,8 @@ class DownloadError(Exception):
 
 @dataclass(frozen=True)
 class DownloadResult:
+    """Outcome for one dataset. When skipped, size_bytes is the size of the existing file."""
+
     dataset: str
     snapshot_date: dt.date
     path: Path
@@ -111,7 +119,10 @@ def download_dataset(client: httpx.Client, dataset: str, raw_dir: Path) -> Downl
                 location = response.headers.get("location")
                 if not location:
                     raise DownloadError(f"redirect without Location from {url}")
-                url = url.join(location)
+                try:
+                    url = url.join(location)
+                except httpx.InvalidURL as exc:
+                    raise DownloadError(f"malformed redirect Location from {url}") from exc
                 continue
             if response.status_code != 200:
                 raise DownloadError(f"HTTP {response.status_code} from {url}")
@@ -129,10 +140,18 @@ def _save(response: httpx.Response, url: httpx.URL, dataset: str, raw_dir: Path)
         log.info("%s: %s already exists (%d bytes), skipping", dataset, target.name, size)
         return DownloadResult(dataset, snapshot_date, target, size, skipped=True)
 
+    encoding = response.headers.get("content-encoding", "identity").lower()
+    if encoding != "identity":
+        # We ask for identity; an encoded reply would save a re-compressed file.
+        raise DownloadError(f"{filename}: unexpected Content-Encoding {encoding!r}")
+
     length_header = response.headers.get("content-length")
-    if length_header is None or not length_header.isdigit():
+    # isascii(): str.isdigit() alone also accepts digits like "²", which int() rejects.
+    if length_header is None or not (length_header.isascii() and length_header.isdigit()):
         raise DownloadError(f"missing or invalid Content-Length for {filename}")
     expected = int(length_header)
+    if expected == 0:
+        raise DownloadError(f"{filename}: server reports an empty file")
     if expected > MAX_BYTES[dataset]:
         raise DownloadError(
             f"{filename} is {expected} bytes, above the {MAX_BYTES[dataset]} byte limit"
@@ -143,12 +162,17 @@ def _save(response: httpx.Response, url: httpx.URL, dataset: str, raw_dir: Path)
     tmp_path = Path(tmp_name)
     try:
         received = 0
+        started = _clock()
         with os.fdopen(fd, "wb") as out:
             # iter_raw: bytes as sent, not decoded, so they match Content-Length.
             for chunk in response.iter_raw(CHUNK_SIZE):
                 received += len(chunk)
                 if received > expected:
                     raise DownloadError(f"{filename}: received more than {expected} bytes")
+                if _clock() - started > MAX_SECONDS_PER_FILE:
+                    raise DownloadError(
+                        f"{filename}: took longer than {MAX_SECONDS_PER_FILE // 60} minutes"
+                    )
                 out.write(chunk)
         if received != expected:
             raise DownloadError(f"{filename}: received {received} of {expected} bytes")
@@ -165,7 +189,8 @@ def make_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
     """HTTP client that never follows redirects itself; download_dataset checks each hop."""
     return httpx.Client(
         follow_redirects=False,
-        headers={"User-Agent": USER_AGENT},
+        # identity: the dumps are already gzip files, so ask for them unchanged.
+        headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"},
         timeout=httpx.Timeout(30.0),
         transport=transport,
     )

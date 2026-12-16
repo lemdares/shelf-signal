@@ -19,7 +19,8 @@ uv run shelf-signal --version
 Run commands from the repository root. Data goes to `data/`, which git ignores.
 
 ```bash
-uv run shelf-signal download   # latest ratings and reading-log dumps into data/raw/
+uv run shelf-signal download            # latest ratings and reading-log dumps into data/raw/
+uv run shelf-signal download ratings    # one dataset; --raw-dir DIR saves elsewhere
 ```
 
 Re-running skips files that are already there. Download rules: [spec section 4](spec.md#4-ingestion).
