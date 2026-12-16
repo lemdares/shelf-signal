@@ -1,6 +1,6 @@
 # Spec: Shelf Signal
 
-Version 0.3, 2026-12-16. Implements [intent.md](intent.md). Update this file in the same pull request as any change in behaviour.
+Version 0.3, 2026-12-16. Implements [intent.md](intent.md). Update this file in the same pull request as any change in behaviour, and bump the minor version with that pull request's date.
 
 ## 1. Architecture
 
