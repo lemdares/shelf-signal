@@ -4,6 +4,7 @@ import datetime as dt
 import gzip
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from shelf_signal import profile as pf
@@ -201,3 +202,17 @@ def test_cli_profile(raw_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixtur
 def test_cli_profile_failure(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["profile", "--raw-dir", str(tmp_path / "none")]) == 1
     assert "profile failed:" in capsys.readouterr().err
+
+
+def test_duckdb_error_keeps_first_line_only(
+    raw_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # DuckDB CSV errors can quote the offending dump line after the first line.
+    def fail(*_args: object) -> None:
+        raise duckdb.InvalidInputException("CSV Error on Line: 5\nOriginal Line: made-up-text")
+
+    monkeypatch.setattr(pf, "profile_dataset", fail)
+    with pytest.raises(pf.ProfileError) as info:
+        pf.profile(raw_dir=raw_dir, out_dir=tmp_path / "out")
+    message = str(info.value)
+    assert message == "DuckDB could not read a dump: InvalidInputException: CSV Error on Line: 5"
