@@ -12,6 +12,14 @@ Template:
 - Next:
 ```
 
+## 2026-12-16
+- Done: `shelf-signal download` with httpx ([ADR 0011](decisions/0011-httpx.md)), following spec section 4 and the five download details deferred from the spec review. Tests all offline (final count below). Real run: both files downloaded, snapshot 2026-11-30, ratings 9,543,143 bytes and reading log 128,147,516 bytes, about 4 minutes; `gzip -t` passes on both. Second run skipped both in about 5 seconds.
+- Learned: a time limit checked per chunk only works if chunks arrive; buffering hides a slow sender. httpx decodes `%2F` to `/` in `url.path`, so the filename must come from the raw path; a test caught this. httpx drops an explicit `:443`, so any port left is non-default. The redirect chain on 2026-12-16 was the same as on 2026-12-13, ending at `ia800603`/`ia600603.us.archive.org`.
+- Review: both reviewers, 0 blockers. Fixed: errors that escaped as tracebacks, empty files rejected, `Accept-Encoding: identity` and fail on any encoding, 60-minute limit per file, exact 5-redirect boundary tests, decimal MB, spec 0.3 (the owner decided every behaviour change bumps the version). Checked httpx 0.29.0: real tagged release on encode/httpx, `uv.lock` hashes match PyPI. Final check found that the 60-minute limit never ran for a trickling server, because `iter_raw(1 MB)` buffers until a full chunk; fixed by reading without a chunk size, with a test that failed before the fix. 
+- Fresh independent review of PR 4 (2026-12-17): 0 blockers, 0 should-fix. Fixed: openlibrary.org host exact as the spec says, leftover `.part` files from a killed run removed on the next run, file-system errors end as `download failed`, one path rule for spec section 4. Final count: 42 download tests, 45 in total, all offline.
+- Problems: a re-check download hit the 30-second read timeout once; it failed cleanly with no partial file, and the retry produced a file identical to the first download.
+- Next: profile the two dumps (row counts, date range, shelf values, rating scale).
+
 ## 2026-12-13 (session 5)
 - Done: spec 0.2 with the six accepted proposals from the first spec review: snapshot date from the dated dump filename ([ADR 0009](decisions/0009-snapshot-date.md)), M1 DuckDB views, separate marts-only agent database ([ADR 0010](decisions/0010-agent-database.md)), works filter keeps my matched books, ISBN lookup through the API with contact details from `.env`, and an exact eval pass rule. Also: "readers" are shelf entries.
 - Learned: `_latest` URLs redirect to dated files on archive.org (checked 2026-12-13: snapshot 2026-11-30, ratings 9.5 MB and reading log 128 MB compressed). `Last-Modified` is the upload date (2026-12-03), not the dump date.

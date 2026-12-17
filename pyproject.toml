@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "A small data platform about books and reading habits, with a plain-English question agent."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "httpx==0.29.0",
+]
 
 [project.scripts]
 shelf-signal = "shelf_signal.cli:main"

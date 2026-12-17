@@ -1,6 +1,6 @@
 # Spec: Shelf Signal
 
-Version 0.2, 2026-12-13. Implements [intent.md](intent.md). Update this file in the same pull request as any change in behaviour.
+Version 0.3, 2026-12-17. Implements [intent.md](intent.md). Update this file in the same pull request as any change in behaviour, and bump the minor version with that pull request's date.
 
 ## 1. Architecture
 
@@ -17,6 +17,7 @@ Goodreads CSV ──────┘
 |------|--------|
 | Language | Python 3.12 |
 | Package manager | uv, with `uv.lock` committed ([ADR 0007](docs/decisions/0007-uv-and-python-3-12.md)) |
+| HTTP client | httpx ([ADR 0011](docs/decisions/0011-httpx.md)) |
 | Storage and query engine | Parquet files and DuckDB |
 | Transformation | dbt Core with dbt-duckdb |
 | Orchestration | Airflow in Docker |
@@ -50,13 +51,21 @@ Expected columns include Title, Author, ISBN13, My Rating, Date Read, Date Added
 Drop review text and private notes at ingest.
 
 ## 4. Ingestion
+- Paths in this section are relative to the current directory; run commands from the repository root.
+- Command: `shelf-signal download [ratings] [reading-log]` (default: both), saving to `data/raw/` or the directory given with `--raw-dir`. Works and authors are added in milestone 2.
 - Download safety:
-  - Follow redirects one hop at a time, at most 5 hops. Every hop must use HTTPS, and its host must be exactly `openlibrary.org` or `archive.org`, or end with `.archive.org`. Any other hop fails the download.
-  - The dated filename is the last path segment of the final URL. It must fully match `^ol_dump_(ratings|reading-log|works|authors)_(\d{4}-\d{2}-\d{2})\.txt\.gz$`, the dataset in it must be the one requested, the date must be a real date, and the resolved path must stay inside `data/raw/`. Otherwise fail.
-  - Download to a temporary name, check the size against `Content-Length`, then rename to the dated filename. Skip the download only if the dated file already exists.
+  - Follow redirects one hop at a time, at most 5 hops. Every hop must use HTTPS, and its host must be exactly `openlibrary.org` or `archive.org`, or end with `.archive.org`, compared on the parsed host. URLs with user info or a non-default port fail. Any other hop fails the download.
+  - The dated filename is the last path segment of the final URL, taken before percent-decoding. It must fully match `^ol_dump_(ratings|reading-log|works|authors)_(\d{4}-\d{2}-\d{2})\.txt\.gz$`, the dataset in it must be the one requested, the date must be a real date, and the resolved path must stay inside `data/raw/`. Otherwise fail.
+  - Download to a temporary name in `data/raw/`, check the size against `Content-Length`, then rename to the dated filename. Skip the download only if the dated file already exists.
+  - Requests ask for the file unchanged (`Accept-Encoding: identity`); a response with any other `Content-Encoding` fails.
+  - A missing or empty `Content-Length` fails. The size check counts the raw bytes received. Maximum size per file, about 10 times the size seen in December 2026: ratings 100 MB, reading log 1.5 GB (decimal units).
+  - Each read times out after 30 seconds, and a whole file after 60 minutes.
+  - Any failure, including a network error, deletes the temporary file. Temporary files left by a run that was killed outright are deleted at the start of the next download of that dataset. Later steps read only files matching the dated filename pattern.
+  - Network and file-system errors end with `download failed: ...` and exit code 1.
+  - The User-Agent names the project and its repository, with no personal details.
 - Write Parquet to `data/parquet/<dataset>/snapshot_date=YYYY-MM-DD/`.
 - Each dump is a full snapshot. Re-running a snapshot replaces its partition and never appends.
-- Load into DuckDB: `data/shelf_signal.duckdb` holds one view per dataset over all its snapshots, with hive partitioning so each row has `snapshot_date`. Staging models use the latest snapshot; older ones stay available for comparisons. Paths are relative to the repository root. dbt uses the same file as its target database. Re-running rebuilds the views; row counts per snapshot stay the same.
+- Load into DuckDB: `data/shelf_signal.duckdb` holds one view per dataset over all its snapshots, with hive partitioning so each row has `snapshot_date`. Staging models use the latest snapshot; older ones stay available for comparisons. dbt uses the same file as its target database. Re-running rebuilds the views; row counts per snapshot stay the same.
 - Keep only works and authors that appear in ratings or the reading log, plus works found by the ISBN lookup for my Goodreads export (section 5), and their authors.
 - Log row counts in and out, and rejected rows.
 - Fail loudly if a column is missing or a dataset is empty.
