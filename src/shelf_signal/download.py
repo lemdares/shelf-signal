@@ -36,7 +36,9 @@ MAX_BYTES = {
 DEFAULT_DATASETS = tuple(MAX_BYTES)
 
 MAX_HOPS = 5
-ALLOWED_HOSTS = ("openlibrary.org", "archive.org")
+# openlibrary.org only exactly; archive.org also with subdomains (its mirrors, e.g. ia800603).
+EXACT_HOSTS = ("openlibrary.org",)
+SUBDOMAIN_HOSTS = ("archive.org",)
 FILENAME_RE = re.compile(
     r"^ol_dump_(ratings|reading-log|works|authors)_(\d{4}-\d{2}-\d{2})\.txt\.gz$"
 )
@@ -72,7 +74,10 @@ def check_url(url: httpx.URL) -> None:
     if url.port is not None:
         raise DownloadError(f"non-default port {url.port}: {url.host}")
     host = url.host.lower()
-    if not any(host == allowed or host.endswith("." + allowed) for allowed in ALLOWED_HOSTS):
+    allowed = host in EXACT_HOSTS or any(
+        host == domain or host.endswith("." + domain) for domain in SUBDOMAIN_HOSTS
+    )
+    if not allowed:
         raise DownloadError(f"host not allowed: {host}")
 
 
@@ -103,11 +108,19 @@ def safe_target(raw_dir: Path, filename: str) -> Path:
     return target
 
 
+def remove_stale_parts(raw_dir: Path, dataset: str) -> None:
+    """Delete temp files a hard-killed earlier run left behind (Ctrl+C is cleaned up already)."""
+    for stale in raw_dir.glob(f".ol_dump_{dataset}_*.part"):
+        log.warning("%s: removing leftover temp file %s", dataset, stale.name)
+        stale.unlink(missing_ok=True)
+
+
 def download_dataset(client: httpx.Client, dataset: str, raw_dir: Path) -> DownloadResult:
     """Download one dataset's latest dump into raw_dir, or skip it if already there."""
     if dataset not in MAX_BYTES:
         raise DownloadError(f"unknown dataset {dataset!r}; expected one of {DEFAULT_DATASETS}")
     raw_dir.mkdir(parents=True, exist_ok=True)
+    remove_stale_parts(raw_dir, dataset)
 
     url = httpx.URL(LATEST_URL.format(dataset=dataset))
     for _hop in range(MAX_HOPS + 1):
@@ -208,3 +221,5 @@ def download(
             return [download_dataset(client, dataset, raw_dir) for dataset in datasets]
         except httpx.HTTPError as exc:  # timeouts, connection errors, broken streams
             raise DownloadError(f"network error: {exc}") from exc
+        except OSError as exc:  # disk full, no permission, --raw-dir is a file
+            raise DownloadError(f"file error: {exc}") from exc

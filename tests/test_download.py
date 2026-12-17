@@ -124,6 +124,7 @@ def test_sends_user_agent_without_personal_details(tmp_path: Path) -> None:
         "https://example.com/ol_dump_ratings_2026-11-30.txt.gz",
         "https://evilarchive.org/ol_dump_ratings_2026-11-30.txt.gz",
         "https://archive.org.evil.com/ol_dump_ratings_2026-11-30.txt.gz",
+        "https://x.openlibrary.org/ol_dump_ratings_2026-11-30.txt.gz",  # only exact openlibrary.org
         "https://user:pw@archive.org/ol_dump_ratings_2026-11-30.txt.gz",
         "https://archive.org:8443/ol_dump_ratings_2026-11-30.txt.gz",
     ],
@@ -215,6 +216,23 @@ def test_rejects_bad_filename(tmp_path: Path, final_url: str) -> None:
 def test_safe_target_rejects_escape(tmp_path: Path) -> None:
     with pytest.raises(dl.DownloadError):
         dl.safe_target(tmp_path, "../outside.txt.gz")
+
+
+def test_removes_leftover_temp_files_before_downloading(tmp_path: Path) -> None:
+    stale = tmp_path / ".ol_dump_ratings_2026-11-30.txt.gz.abc123.part"
+    other = tmp_path / ".ol_dump_reading-log_2026-11-30.txt.gz.def456.part"
+    stale.write_bytes(b"left by a killed run")
+    other.write_bytes(b"belongs to another dataset")
+    dl.download(("ratings",), tmp_path, routes(chain(file_response)))
+    assert not stale.exists()
+    assert other.exists()
+
+
+def test_raw_dir_that_is_a_file_gives_download_error(tmp_path: Path) -> None:
+    not_a_dir = tmp_path / "raw"
+    not_a_dir.write_text("oops")
+    with pytest.raises(dl.DownloadError, match="file error"):
+        dl.download(("ratings",), not_a_dir, routes({}))
 
 
 def test_rejects_unknown_dataset(tmp_path: Path) -> None:
