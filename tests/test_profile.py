@@ -19,7 +19,7 @@ RATINGS = [
     "/works/OL3W\t/books/OL3M\t1\t2021-13-40",  # invalid date
     "works/OL4W\t/books/OL4M\t3\t2022-07-08",  # malformed work key
     "/works/OL5W\tOL5M\t2\t2022-07-08",  # malformed edition key
-    "/works/OL6W\t/books/OL6M\t5",  # too few columns: rejected
+    "/works/OL6W\t/books/OL6M",  # two columns missing: still one rejected line
     "/works/OL7W\t/books/OL7M\t5\t2022-01-01\textra",  # too many columns: rejected
 ]
 READING_LOG = [
@@ -69,9 +69,55 @@ def test_ratings_profile_counts_every_problem(raw_dir: Path, tmp_path: Path) -> 
 def test_reading_log_uses_shelf_column(raw_dir: Path, tmp_path: Path) -> None:
     _, [_, log] = pf.profile(raw_dir=raw_dir, out_dir=tmp_path / "out")
     assert log.value_column == "shelf"
-    assert log.value_counts == {"Already Read": 1, "Want to Read": 2}
+    assert log.value_counts == {
+        "Already Read": 1,
+        "Currently Reading": 0,
+        "Stopped Reading": 0,
+        "Want to Read": 2,
+    }
+    assert (log.other_values, log.other_rows) == (0, 0)
     assert log.rejected_rows == 0
+    assert log.rejected_by_type == {}
     assert log.duplicate_rows == 0
+    assert log.nulls == {"work_key": 0, "edition_key": 1, "shelf": 0, "date": 0}
+    assert log.rows_per_year == {"2019": 2, "2020": 1}
+    assert (log.invalid_dates, log.non_iso_dates) == (0, 0)
+
+
+def test_rejects_are_grouped_by_duckdb_error_type(raw_dir: Path, tmp_path: Path) -> None:
+    _, [ratings, _] = pf.profile(raw_dir=raw_dir, out_dir=tmp_path / "out")
+    assert ratings.rejected_by_type == {"MISSING COLUMNS": 1, "TOO MANY COLUMNS": 1}
+
+
+def test_unexpected_values_are_counted_but_never_printed(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    secret = "Shelf from a vandalised row"
+    lines = [
+        "/works/OL1W\t\\N\tWant to Read\t2020-01-01",
+        f"/works/OL2W\t\\N\t{secret}\t2020-01-01",
+        f"/works/OL3W\t\\N\t{secret}\t2020-01-01",
+        "/works/OL4W\t\\N\twant to read\t2020-01-01",  # wrong case is not a known value
+    ]
+    write_dump(raw, "reading-log", "2026-11-30", lines)
+    report, [log] = pf.profile(("reading-log",), raw_dir=raw, out_dir=tmp_path / "out")
+    assert log.value_counts["Want to Read"] == 1
+    assert (log.other_values, log.other_rows) == (2, 3)
+    text = report.read_text()
+    assert secret not in text
+    assert "want to read" not in text
+    assert "Other (2 distinct, not listed) | 3 |" in text
+
+
+def test_dates_not_in_iso_format_are_counted(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    lines = [
+        "/works/OL1W\t\\N\t5\t2020-01-01",
+        "/works/OL2W\t\\N\t5\t2020-1-1",  # real date, not YYYY-MM-DD
+        "/works/OL3W\t\\N\t5\t2020-01-01T10:00",  # has a time part
+    ]
+    write_dump(raw, "ratings", "2026-11-30", lines)
+    _, [ratings] = pf.profile(("ratings",), raw_dir=raw, out_dir=tmp_path / "out")
+    assert ratings.non_iso_dates == 2
 
 
 def test_report_has_aggregates_but_no_rows(raw_dir: Path, tmp_path: Path) -> None:
@@ -124,7 +170,14 @@ def test_missing_dump_fails(tmp_path: Path) -> None:
 def test_empty_dump_fails(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     write_dump(raw, "ratings", "2026-11-30", [])
-    with pytest.raises(pf.ProfileError, match="no rows"):
+    with pytest.raises(pf.ProfileError, match=r"no valid rows \(0 rejected\)"):
+        pf.profile(("ratings",), raw_dir=raw, out_dir=tmp_path / "out")
+
+
+def test_all_rows_rejected_says_how_many(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    write_dump(raw, "ratings", "2026-11-30", ["only\tthree\tcolumns", "one column"])
+    with pytest.raises(pf.ProfileError, match=r"no valid rows \(2 rejected\)"):
         pf.profile(("ratings",), raw_dir=raw, out_dir=tmp_path / "out")
 
 
@@ -132,8 +185,9 @@ def test_corrupt_gzip_fails_cleanly(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     raw.mkdir()
     (raw / "ol_dump_ratings_2026-11-30.txt.gz").write_bytes(b"not gzip at all")
-    with pytest.raises(pf.ProfileError, match="could not read"):
+    with pytest.raises(pf.ProfileError, match="could not read") as info:
         pf.profile(("ratings",), raw_dir=raw, out_dir=tmp_path / "out")
+    assert "\n" not in str(info.value)  # first line of the DuckDB error only
 
 
 def test_cli_profile(raw_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

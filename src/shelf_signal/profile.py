@@ -20,8 +20,15 @@ from shelf_signal.download import DEFAULT_DATASETS, FILENAME_RE
 
 # Third column differs per dataset (spec section 3).
 VALUE_COLUMN = {"ratings": "rating", "reading-log": "shelf"}
+# Expected values (spec section 3). Only these are named in the public report; anything
+# else is summarised as a count, so raw text from a malformed dump is never published.
+KNOWN_VALUES = {
+    "ratings": ("1", "2", "3", "4", "5"),
+    "reading-log": ("Already Read", "Currently Reading", "Stopped Reading", "Want to Read"),
+}
 WORK_KEY_RE = r"/works/OL[0-9]+W"
 EDITION_KEY_RE = r"/books/OL[0-9]+M"
+ISO_DATE_RE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 
 
 class ProfileError(Exception):
@@ -30,6 +37,19 @@ class ProfileError(Exception):
 
 @dataclass
 class DatasetProfile:
+    """Aggregate numbers for one dump. Fields that need explaining:
+
+    - rejected_rows: lines DuckDB could not split into exactly 4 columns.
+    - nulls: values written as \\N in the dump, per column.
+    - bad_edition_keys: edition keys present but not shaped like /books/OL...M
+      (a missing edition is counted in nulls, not here).
+    - duplicate_rows: extra copies of identical rows (a row seen 3 times adds 2).
+    - invalid_dates: dates that are not real calendar dates; non_iso_dates: dates
+      not written exactly as YYYY-MM-DD.
+    - value_counts: rows per expected value; other_values / other_rows: how many
+      other distinct values and rows there were (never their text).
+    """
+
     dataset: str
     path: Path
     rows: int
@@ -44,9 +64,12 @@ class DatasetProfile:
     min_date: str | None
     max_date: str | None
     invalid_dates: int
+    non_iso_dates: int
     rows_per_year: dict[str, int]
     value_column: str
     value_counts: dict[str, int] = field(default_factory=dict)
+    other_values: int = 0
+    other_rows: int = 0
 
 
 def find_dump(raw_dir: Path, dataset: str, snapshot: dt.date | None = None) -> tuple[Path, dt.date]:
@@ -93,20 +116,24 @@ def _read(con: duckdb.DuckDBPyConnection, path: Path) -> None:
 
 
 def profile_dataset(con: duckdb.DuckDBPyConnection, path: Path, dataset: str) -> DatasetProfile:
+    """Compute every metric for one dump with SQL over the loaded `dump` table."""
     value_column = VALUE_COLUMN[dataset]
     _read(con, path)
 
     def one(sql: str, params: dict | None = None):
         return con.execute(sql, params or {}).fetchone()
 
-    rows = one("select count(*) from dump")[0]
-    if rows == 0:
-        raise ProfileError(f"{path.name} has no rows")
+    # DuckDB writes one reject entry per bad column, so a line missing two columns
+    # appears twice. Count distinct lines, both in total and per error type.
+    rejected = one("select count(distinct line) from rejects")[0]
     rejected_by_type = dict(
         con.execute(
-            "select error_type::varchar, count(*) from rejects group by 1 order by 1"
+            "select error_type::varchar, count(distinct line) from rejects group by 1 order by 1"
         ).fetchall()
     )
+    rows = one("select count(*) from dump")[0]
+    if rows == 0:
+        raise ProfileError(f"{path.name} has no valid rows ({rejected} rejected)")
     nulls_row = one(
         "select count(*) filter (where work_key is null),"
         " count(*) filter (where edition_key is null),"
@@ -128,9 +155,12 @@ def profile_dataset(con: duckdb.DuckDBPyConnection, path: Path, dataset: str) ->
         "select coalesce(sum(n - 1), 0) from (select count(*) as n from dump"
         " group by work_key, edition_key, value, date having count(*) > 1)"
     )[0]
-    min_date, max_date, invalid_dates = one(
+    min_date, max_date, invalid_dates, non_iso_dates = one(
         "select min(try_cast(date as date))::varchar, max(try_cast(date as date))::varchar,"
-        " count(*) filter (where date is not null and try_cast(date as date) is null) from dump"
+        " count(*) filter (where date is not null and try_cast(date as date) is null),"
+        " count(*) filter (where date is not null and not regexp_full_match(date, $iso))"
+        " from dump",
+        {"iso": ISO_DATE_RE},
     )
     rows_per_year = dict(
         con.execute(
@@ -138,16 +168,24 @@ def profile_dataset(con: duckdb.DuckDBPyConnection, path: Path, dataset: str) ->
             " count(*) from dump group by 1 order by 1"
         ).fetchall()
     )
-    value_counts = dict(
+    known = list(KNOWN_VALUES[dataset])
+    value_counts = {value: 0 for value in known}
+    value_counts.update(
         con.execute(
-            "select coalesce(value, 'missing'), count(*) from dump group by 1 order by 1"
+            "select value, count(*) from dump where list_contains($known, value) group by 1",
+            {"known": known},
         ).fetchall()
+    )
+    other_values, other_rows = one(
+        "select count(distinct value), count(*) from dump"
+        " where value is not null and not list_contains($known, value)",
+        {"known": known},
     )
     return DatasetProfile(
         dataset=dataset,
         path=path,
         rows=rows,
-        rejected_rows=sum(rejected_by_type.values()),
+        rejected_rows=rejected,
         rejected_by_type=rejected_by_type,
         nulls=dict(zip(("work_key", "edition_key", value_column, "date"), nulls_row, strict=True)),
         distinct_works=distinct_works,
@@ -158,9 +196,12 @@ def profile_dataset(con: duckdb.DuckDBPyConnection, path: Path, dataset: str) ->
         min_date=min_date,
         max_date=max_date,
         invalid_dates=invalid_dates,
+        non_iso_dates=non_iso_dates,
         rows_per_year=rows_per_year,
         value_column=value_column,
         value_counts=value_counts,
+        other_values=other_values,
+        other_rows=other_rows,
     )
 
 
@@ -200,10 +241,15 @@ def render_markdown(snapshot: dt.date, profiles: list[DatasetProfile]) -> str:
             f" ({_pct(p.duplicate_rows, p.rows)}) |",
             f"| Date range | {p.min_date} to {p.max_date} |",
             f"| Invalid dates | {p.invalid_dates:,} |",
+            f"| Dates not written as YYYY-MM-DD | {p.non_iso_dates:,} |",
         ]
         out += [f"| Missing {col} | {n:,} ({_pct(n, p.rows)}) |" for col, n in p.nulls.items()]
         out += ["", f"### {p.value_column} values", "", "| Value | Rows | Share |", "|---|---|---|"]
         out += [f"| {v} | {n:,} | {_pct(n, p.rows)} |" for v, n in p.value_counts.items()]
+        out.append(
+            f"| Other ({p.other_values:,} distinct, not listed) | {p.other_rows:,}"
+            f" | {_pct(p.other_rows, p.rows)} |"
+        )
         out += ["", "### Rows per year", "", "| Year | Rows |", "|---|---|"]
         out += [f"| {y} | {n:,} |" for y, n in p.rows_per_year.items()]
         out.append("")
@@ -215,6 +261,7 @@ def profile(
     raw_dir: Path = Path("data/raw"),
     out_dir: Path = Path("docs/profiling"),
     snapshot: dt.date | None = None,
+    temp_dir: Path = Path("data/tmp"),
 ) -> tuple[Path, list[DatasetProfile]]:
     """Profile each dataset from one snapshot and write docs/profiling/<snapshot>.md."""
     found = [find_dump(raw_dir, ds, snapshot) for ds in datasets]
@@ -224,13 +271,26 @@ def profile(
             f"latest dumps are from different snapshots {sorted(snapshots)}; pass --snapshot"
         )
     (snap,) = snapshots
-    con = duckdb.connect()  # in memory; nothing is written to data/
+    # In memory. If DuckDB runs short of memory it spills raw data to temp_dir, which
+    # stays under the git-ignored data/. No extension downloads; settings locked.
+    con = duckdb.connect(
+        config={
+            "temp_directory": str(temp_dir),
+            "autoinstall_known_extensions": False,
+            "autoload_known_extensions": False,
+            "lock_configuration": True,
+        }
+    )
     try:
         profiles = [
             profile_dataset(con, path, ds) for (path, _), ds in zip(found, datasets, strict=True)
         ]
     except duckdb.Error as exc:
-        raise ProfileError(f"DuckDB could not read a dump: {exc}") from exc
+        # First line only: later lines of DuckDB errors can quote a line from the dump.
+        first_line = str(exc).splitlines()[0] if str(exc) else ""
+        raise ProfileError(
+            f"DuckDB could not read a dump: {type(exc).__name__}: {first_line}"
+        ) from exc
     finally:
         con.close()
     out_dir.mkdir(parents=True, exist_ok=True)

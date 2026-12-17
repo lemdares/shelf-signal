@@ -13,9 +13,10 @@ Template:
 ```
 
 ## 2026-12-17
-- Done: `shelf-signal profile` with DuckDB 2.0.1, report in [docs/profiling/2026-11-30.md](profiling/2026-11-30.md). Snapshot 2026-11-30: ratings 1,080,014 rows, reading log 13,503,908 rows; no rejected lines, malformed keys or invalid dates in either. Both files take about 3 seconds together. Owner decided: a reader is Already Read, Currently Reading or Stopped Reading ([ADR 0012](decisions/0012-readers-definition.md)); ratings are integers 1 to 5.
+- Done: `shelf-signal profile` with DuckDB 2.0.1, report in [docs/profiling/2026-11-30.md](profiling/2026-11-30.md). Snapshot 2026-11-30: ratings 1,080,014 rows, reading log 13,503,908 rows; no rejected lines, malformed keys or invalid dates in either. Both files take about 3 seconds together. Owner decided: a reader is Already Read, Currently Reading or Stopped Reading ([ADR 0012](decisions/0012-readers-definition.md)); ratings are integers 1 to 5; identical rows are kept ([ADR 0013](decisions/0013-identical-rows-kept.md)).
 - Learned: DuckDB keeps its rejects table between reads, so it must be cleared per file (a test caught the second file reporting the first file's rejects). Its format sniffer fails on an empty file; with explicit columns it can be turned off. Without user IDs, identical rows are not necessarily duplicates.
-- Problems: ratings dated 2026 are 489,881 of 1,080,014 (45%), against 68,000 to 120,000 in each earlier year; the reading log shows no such jump. Cause unknown; input for the trend decision (M1 task 6).
+- Review: both reviewers, 0 blockers. Fixed: the report lists only the expected rating and shelf values and counts any others without printing them, DuckDB runs with extension autoloading off, spill files in `data/tmp/` and its settings locked, error messages keep only the first line of the DuckDB error, "no valid rows (N rejected)" when every line is rejected, a count of dates not written as `YYYY-MM-DD`, docstrings, more tests, and a wrong yearly range in this entry. A new test found that DuckDB writes one reject entry per missing column, so a line missing two columns counted as two rejected rows; rejected rows are now distinct lines. The real report did not change (0 rejects).
+- Problems: ratings dated 2026 are 489,881 of 1,080,014 (45%), against 67,980 to 120,259 in each year from 2020 to 2025 (2018: 15,772, 2019: 40,197); the reading log shows no such jump. Cause unknown; input for the trend decision (M1 task 6).
 - Next: write Parquet partitioned by snapshot date.
 
 ## 2026-12-16

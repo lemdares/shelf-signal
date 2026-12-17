@@ -43,7 +43,7 @@ Known limits:
 - Ratings and reading log rows have **no user ID**. "People who liked X also liked Y" is not possible.
 - <a id="readers"></a>Without user IDs, a "reader" is a shelf entry, not a person. Counts of readers are counts of shelf entries, and answers must say so. A reader is an entry on Already Read, Currently Reading or Stopped Reading; Want to Read is counted separately as interest ([ADR 0012](docs/decisions/0012-readers-definition.md)).
 - Shelf values: Want to Read, Already Read, Currently Reading, Stopped Reading. Ratings are integers from 1 to 5. Observed in the 2026-11-30 snapshot; numbers in [docs/profiling/](docs/profiling/2026-11-30.md).
-- Identical rows (same work, edition, value and date) are kept: without a user ID they may be different people.
+- Identical rows (same work, edition, value and date) are kept: without a user ID they may be different people ([ADR 0013](docs/decisions/0013-identical-rows-kept.md)).
 - The download page does not state a license. Do not republish raw data.
 
 ### Goodreads export
@@ -64,7 +64,7 @@ Drop review text and private notes at ingest.
   - Any failure, including a network error, deletes the temporary file. Temporary files left by a run that was killed outright are deleted at the start of the next download of that dataset. Later steps read only files matching the dated filename pattern.
   - Network and file-system errors end with `download failed: ...` and exit code 1.
   - The User-Agent names the project and its repository, with no personal details.
-- Profile: `shelf-signal profile [ratings] [reading-log] [--snapshot YYYY-MM-DD]` reads the dated dumps with DuckDB and writes `docs/profiling/<snapshot>.md`. The report holds aggregate numbers only, never rows. Lines with the wrong number of columns are counted as rejected; a missing or empty dump fails.
+- Profile: `shelf-signal profile [ratings] [reading-log] [--snapshot YYYY-MM-DD]` reads the dated dumps with DuckDB and writes `docs/profiling/<snapshot>.md`. The report holds aggregate numbers only, never rows. Values other than the expected ratings and shelves (section 3) are counted but not printed. Lines with the wrong number of columns are counted as rejected; a missing or empty dump fails.
 - Write Parquet to `data/parquet/<dataset>/snapshot_date=YYYY-MM-DD/`.
 - Each dump is a full snapshot. Re-running a snapshot replaces its partition and never appends.
 - Load into DuckDB: `data/shelf_signal.duckdb` holds one view per dataset over all its snapshots, with hive partitioning so each row has `snapshot_date`. Staging models use the latest snapshot; older ones stay available for comparisons. dbt uses the same file as its target database. Re-running rebuilds the views; row counts per snapshot stay the same.
