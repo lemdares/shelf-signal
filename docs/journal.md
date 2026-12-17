@@ -12,6 +12,12 @@ Template:
 - Next:
 ```
 
+## 2026-12-17
+- Done: `shelf-signal profile` with DuckDB 2.0.1, report in [docs/profiling/2026-11-30.md](profiling/2026-11-30.md). Snapshot 2026-11-30: ratings 1,080,014 rows, reading log 13,503,908 rows; no rejected lines, malformed keys or invalid dates in either. Both files take about 3 seconds together. Owner decided: a reader is Already Read, Currently Reading or Stopped Reading ([ADR 0012](decisions/0012-readers-definition.md)); ratings are integers 1 to 5.
+- Learned: DuckDB keeps its rejects table between reads, so it must be cleared per file (a test caught the second file reporting the first file's rejects). Its format sniffer fails on an empty file; with explicit columns it can be turned off. Without user IDs, identical rows are not necessarily duplicates.
+- Problems: ratings dated 2026 are 489,881 of 1,080,014 (45%), against 68,000 to 120,000 in each earlier year; the reading log shows no such jump. Cause unknown; input for the trend decision (M1 task 6).
+- Next: write Parquet partitioned by snapshot date.
+
 ## 2026-12-16
 - Done: `shelf-signal download` with httpx ([ADR 0011](decisions/0011-httpx.md)), following spec section 4 and the five download details deferred from the spec review. Tests all offline (final count below). Real run: both files downloaded, snapshot 2026-11-30, ratings 9,543,143 bytes and reading log 128,147,516 bytes, about 4 minutes; `gzip -t` passes on both. Second run skipped both in about 5 seconds.
 - Learned: a time limit checked per chunk only works if chunks arrive; buffering hides a slow sender. httpx decodes `%2F` to `/` in `url.path`, so the filename must come from the raw path; a test caught this. httpx drops an explicit `:443`, so any port left is non-default. The redirect chain on 2026-12-16 was the same as on 2026-12-13, ending at `ia800603`/`ia600603.us.archive.org`.

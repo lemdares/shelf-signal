@@ -2,7 +2,7 @@
 
 A small data platform about books and reading habits, with an agent that answers questions in plain English.
 
-**Status:** milestone 1 in progress. Downloading the dumps works; converting and loading them is next.
+**Status:** milestone 1 in progress. Downloading and profiling the dumps work; converting and loading them is next.
 
 ## Setup
 Requires [uv](https://docs.astral.sh/uv/). It installs the pinned Python version itself.
@@ -21,6 +21,7 @@ Run commands from the repository root. Data goes to `data/`, which git ignores.
 ```bash
 uv run shelf-signal download            # latest ratings and reading-log dumps into data/raw/
 uv run shelf-signal download ratings    # one dataset; --raw-dir DIR saves elsewhere
+uv run shelf-signal profile             # profile the latest dumps into docs/profiling/
 ```
 
 Re-running skips files that are already there. Download rules: [spec section 4](spec.md#4-ingestion).

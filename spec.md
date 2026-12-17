@@ -1,6 +1,6 @@
 # Spec: Shelf Signal
 
-Version 0.3, 2026-12-17. Implements [intent.md](intent.md). Update this file in the same pull request as any change in behaviour, and bump the minor version with that pull request's date.
+Version 0.4, 2026-12-17. Implements [intent.md](intent.md). Update this file in the same pull request as any change in behaviour, and bump the minor version with that pull request's date.
 
 ## 1. Architecture
 
@@ -41,8 +41,9 @@ Each `_latest` URL redirects to a dated file on archive.org, for example `ol_dum
 
 Known limits:
 - Ratings and reading log rows have **no user ID**. "People who liked X also liked Y" is not possible.
-- <a id="readers"></a>Without user IDs, a "reader" is a shelf entry, not a person. Counts of readers are counts of shelf entries, and answers must say so. Which shelves count as reading is decided after the milestone 1 shelf profiling.
-- The download page does not list the shelf values. Profile them in milestone 1.
+- <a id="readers"></a>Without user IDs, a "reader" is a shelf entry, not a person. Counts of readers are counts of shelf entries, and answers must say so. A reader is an entry on Already Read, Currently Reading or Stopped Reading; Want to Read is counted separately as interest ([ADR 0012](docs/decisions/0012-readers-definition.md)).
+- Shelf values: Want to Read, Already Read, Currently Reading, Stopped Reading. Ratings are integers from 1 to 5. Observed in the 2026-11-30 snapshot; numbers in [docs/profiling/](docs/profiling/2026-11-30.md).
+- Identical rows (same work, edition, value and date) are kept: without a user ID they may be different people.
 - The download page does not state a license. Do not republish raw data.
 
 ### Goodreads export
@@ -63,6 +64,7 @@ Drop review text and private notes at ingest.
   - Any failure, including a network error, deletes the temporary file. Temporary files left by a run that was killed outright are deleted at the start of the next download of that dataset. Later steps read only files matching the dated filename pattern.
   - Network and file-system errors end with `download failed: ...` and exit code 1.
   - The User-Agent names the project and its repository, with no personal details.
+- Profile: `shelf-signal profile [ratings] [reading-log] [--snapshot YYYY-MM-DD]` reads the dated dumps with DuckDB and writes `docs/profiling/<snapshot>.md`. The report holds aggregate numbers only, never rows. Lines with the wrong number of columns are counted as rejected; a missing or empty dump fails.
 - Write Parquet to `data/parquet/<dataset>/snapshot_date=YYYY-MM-DD/`.
 - Each dump is a full snapshot. Re-running a snapshot replaces its partition and never appends.
 - Load into DuckDB: `data/shelf_signal.duckdb` holds one view per dataset over all its snapshots, with hive partitioning so each row has `snapshot_date`. Staging models use the latest snapshot; older ones stay available for comparisons. dbt uses the same file as its target database. Re-running rebuilds the views; row counts per snapshot stay the same.
@@ -90,7 +92,7 @@ Drop review text and private notes at ingest.
 | marts | `mart_my_library` | book in my export |
 | marts | `mart_recommendations` | unread candidate work |
 
-Tests: unique and not-null keys, relationships between facts and dimensions, rating within the observed scale, accepted shelf values.
+Tests: unique and not-null keys, relationships between facts and dimensions, rating an integer from 1 to 5, accepted shelf values (section 3).
 Every mart model and column has a description, because the agent reads them.
 
 ### Goodreads matching
@@ -146,7 +148,7 @@ dbt/                dbt project
 dags/               Airflow DAG
 eval/               evaluation questions and runner
 tests/              tests and made-up fixtures
-docs/               decisions, milestones, journal
+docs/               decisions, milestones, journal, profiling reports
 data/               local only, ignored by git
 .github/            CI workflow and pull request template
 .claude/agents/     local AI review prompts
