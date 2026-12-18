@@ -1,6 +1,7 @@
 """Command-line entry point. More subcommands (ingest, ask) are added in later tasks."""
 
 import argparse
+import datetime as dt
 import logging
 import sys
 from collections.abc import Sequence
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from shelf_signal import __version__
 from shelf_signal import download as dl
+from shelf_signal import profile as pf
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -33,9 +35,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="where to save the dumps (default: data/raw, relative to the current directory)",
     )
 
+    profile_parser = subcommands.add_parser(
+        "profile", help="profile the downloaded dumps and write docs/profiling/<snapshot>.md"
+    )
+    profile_parser.add_argument(
+        "datasets",
+        nargs="*",
+        choices=dl.DEFAULT_DATASETS,
+        metavar="DATASET",
+        help=f"datasets to profile (default: {' '.join(dl.DEFAULT_DATASETS)})",
+    )
+    profile_parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
+    profile_parser.add_argument("--out-dir", type=Path, default=Path("docs/profiling"))
+    profile_parser.add_argument(
+        "--snapshot",
+        type=dt.date.fromisoformat,
+        help="snapshot date YYYY-MM-DD (default: the latest downloaded)",
+    )
+
     args = parser.parse_args(argv)
     if args.command == "download":
         return _download(tuple(args.datasets) or dl.DEFAULT_DATASETS, args.raw_dir)
+    if args.command == "profile":
+        datasets = tuple(args.datasets) or dl.DEFAULT_DATASETS
+        return _profile(datasets, args.raw_dir, args.out_dir, args.snapshot)
     parser.print_help()
     return 0
 
@@ -54,4 +77,20 @@ def _download(datasets: tuple[str, ...], raw_dir: Path) -> int:
             f"{result.dataset}: snapshot {result.snapshot_date}, "
             f"{result.size_bytes} bytes, {status}: {result.path}"
         )
+    return 0
+
+
+def _profile(
+    datasets: tuple[str, ...], raw_dir: Path, out_dir: Path, snapshot: dt.date | None
+) -> int:
+    try:
+        report, profiles = pf.profile(datasets, raw_dir, out_dir, snapshot)
+    except pf.ProfileError as exc:
+        print(f"profile failed: {exc}", file=sys.stderr)
+        return 1
+    for p in profiles:
+        print(
+            f"{p.dataset}: {p.rows} rows, {p.rejected_rows} rejected, {p.min_date} to {p.max_date}"
+        )
+    print(f"report: {report}")
     return 0

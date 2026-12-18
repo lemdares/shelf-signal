@@ -5,7 +5,7 @@ Plan assumes 3 to 6 hours per week from 14 December 2026. Dates are targets; mov
 ## M1 Ingest (target 27 Dec 2026)
 - [x] Set up repo, Python environment, ruff and pytest
 - [x] Download ratings and reading log dumps
-- [ ] Profile them: row counts, date range, shelf values, rating scale
+- [x] Profile them: row counts, date range, shelf values, rating scale
 - [ ] Write Parquet partitioned by snapshot date
 - [ ] Load into DuckDB with one command, safe to re-run
 - [ ] Decide whether the dates support trend questions, and record it

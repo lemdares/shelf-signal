@@ -15,3 +15,5 @@ One file per decision. Copy [0000-template.md](0000-template.md). Statuses: Prop
 | [0009](0009-snapshot-date.md) | Snapshot date from the dated dump filename | Accepted |
 | [0010](0010-agent-database.md) | Separate marts-only database for the agent | Accepted |
 | [0011](0011-httpx.md) | httpx as the HTTP client | Accepted |
+| [0012](0012-readers-definition.md) | Which shelves count as readers | Accepted |
+| [0013](0013-identical-rows-kept.md) | Identical rows are kept | Accepted |
