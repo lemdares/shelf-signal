@@ -17,3 +17,4 @@ One file per decision. Copy [0000-template.md](0000-template.md). Statuses: Prop
 | [0011](0011-httpx.md) | httpx as the HTTP client | Accepted |
 | [0012](0012-readers-definition.md) | Which shelves count as readers | Accepted |
 | [0013](0013-identical-rows-kept.md) | Identical rows are kept | Accepted |
+| [0014](0014-typed-parquet-and-rejects.md) | Types set when writing Parquet; bad lines skipped and counted | Accepted |
