@@ -16,10 +16,16 @@ from pathlib import Path
 
 import duckdb
 
-from shelf_signal.download import DEFAULT_DATASETS, FILENAME_RE
+from shelf_signal.download import DEFAULT_DATASETS
+from shelf_signal.dumps import (
+    VALUE_COLUMN,
+    DumpError,
+    connect,
+    duckdb_error,
+    find_snapshot,
+    read_raw,
+)
 
-# Third column differs per dataset (spec section 3).
-VALUE_COLUMN = {"ratings": "rating", "reading-log": "shelf"}
 # Expected values (spec section 3). Only these are named in the public report; anything
 # else is summarised as a count, so raw text from a malformed dump is never published.
 KNOWN_VALUES = {
@@ -31,7 +37,7 @@ EDITION_KEY_RE = r"/books/OL[0-9]+M"
 ISO_DATE_RE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 
 
-class ProfileError(Exception):
+class ProfileError(DumpError):
     """Raised when a dump is missing or cannot be profiled."""
 
 
@@ -72,60 +78,15 @@ class DatasetProfile:
     other_rows: int = 0
 
 
-def find_dump(raw_dir: Path, dataset: str, snapshot: dt.date | None = None) -> tuple[Path, dt.date]:
-    """Return the dated dump for a dataset: the given snapshot, or the latest one."""
-    found: dict[dt.date, Path] = {}
-    for path in raw_dir.glob(f"ol_dump_{dataset}_*.txt.gz"):
-        match = FILENAME_RE.fullmatch(path.name)
-        if match and match.group(1) == dataset:
-            try:
-                found[dt.date.fromisoformat(match.group(2))] = path
-            except ValueError:
-                continue
-    if not found:
-        raise ProfileError(f"no {dataset} dump in {raw_dir}; run `shelf-signal download` first")
-    if snapshot is None:
-        snapshot = max(found)
-    if snapshot not in found:
-        raise ProfileError(f"no {dataset} dump for snapshot {snapshot} in {raw_dir}")
-    return found[snapshot], snapshot
-
-
-def _read(con: duckdb.DuckDBPyConnection, path: Path) -> None:
-    """Load the dump into table `dump`, all text; malformed lines go to `rejects`.
-
-    The third column is called `value` here; the report uses the real name.
-    """
-    # DuckDB keeps the rejects tables between reads, so clear them for each file.
-    for table in ("dump", "rejects", "reject_scans"):
-        con.execute(f"drop table if exists {table}")
-    con.execute(
-        """
-        create table dump as
-        select * from read_csv(
-            $path,
-            delim = '\t', header = false, quote = '', escape = '', nullstr = '\\N',
-            auto_detect = false,
-            columns = {'work_key': 'VARCHAR', 'edition_key': 'VARCHAR',
-                       'value': 'VARCHAR', 'date': 'VARCHAR'},
-            store_rejects = true, rejects_table = 'rejects', rejects_scan = 'reject_scans'
-        )
-        """,
-        {"path": str(path)},
-    )
-
-
 def profile_dataset(con: duckdb.DuckDBPyConnection, path: Path, dataset: str) -> DatasetProfile:
     """Compute every metric for one dump with SQL over the loaded `dump` table."""
     value_column = VALUE_COLUMN[dataset]
-    _read(con, path)
+    rejected = read_raw(con, path)
 
     def one(sql: str, params: dict | None = None):
         return con.execute(sql, params or {}).fetchone()
 
-    # DuckDB writes one reject entry per bad column, so a line missing two columns
-    # appears twice. Count distinct lines, both in total and per error type.
-    rejected = one("select count(distinct line) from rejects")[0]
+    # Per error type, also counted as distinct lines (see read_raw).
     rejected_by_type = dict(
         con.execute(
             "select error_type::varchar, count(distinct line) from rejects group by 1 order by 1"
@@ -264,33 +225,17 @@ def profile(
     temp_dir: Path = Path("data/tmp"),
 ) -> tuple[Path, list[DatasetProfile]]:
     """Profile each dataset from one snapshot and write docs/profiling/<snapshot>.md."""
-    found = [find_dump(raw_dir, ds, snapshot) for ds in datasets]
-    snapshots = {snap for _, snap in found}
-    if len(snapshots) != 1:
-        raise ProfileError(
-            f"latest dumps are from different snapshots {sorted(snapshots)}; pass --snapshot"
-        )
-    (snap,) = snapshots
-    # In memory. If DuckDB runs short of memory it spills raw data to temp_dir, which
-    # stays under the git-ignored data/. No extension downloads; settings locked.
-    con = duckdb.connect(
-        config={
-            "temp_directory": str(temp_dir),
-            "autoinstall_known_extensions": False,
-            "autoload_known_extensions": False,
-            "lock_configuration": True,
-        }
-    )
+    try:
+        snap, paths = find_snapshot(datasets, raw_dir, snapshot)
+    except DumpError as exc:
+        raise ProfileError(str(exc)) from exc
+    con = connect(temp_dir)
     try:
         profiles = [
-            profile_dataset(con, path, ds) for (path, _), ds in zip(found, datasets, strict=True)
+            profile_dataset(con, path, ds) for path, ds in zip(paths, datasets, strict=True)
         ]
     except duckdb.Error as exc:
-        # First line only: later lines of DuckDB errors can quote a line from the dump.
-        first_line = str(exc).splitlines()[0] if str(exc) else ""
-        raise ProfileError(
-            f"DuckDB could not read a dump: {type(exc).__name__}: {first_line}"
-        ) from exc
+        raise ProfileError(duckdb_error(exc)) from exc
     finally:
         con.close()
     out_dir.mkdir(parents=True, exist_ok=True)

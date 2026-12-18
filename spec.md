@@ -1,6 +1,6 @@
 # Spec: Shelf Signal
 
-Version 0.4, 2026-12-17. Implements [intent.md](intent.md). Update this file in the same pull request as any change in behaviour, and bump the minor version with that pull request's date.
+Version 0.5, 2026-12-18. Implements [intent.md](intent.md). Update this file in the same pull request as any change in behaviour, and bump the minor version with that pull request's date.
 
 ## 1. Architecture
 
@@ -65,7 +65,10 @@ Drop review text and private notes at ingest.
   - Network and file-system errors end with `download failed: ...` and exit code 1.
   - The User-Agent names the project and its repository, with no personal details.
 - Profile: `shelf-signal profile [ratings] [reading-log] [--snapshot YYYY-MM-DD]` reads the dated dumps with DuckDB and writes `docs/profiling/<snapshot>.md`. The report holds aggregate numbers only, never rows. Values other than the expected ratings and shelves (section 3) are counted but not printed. Lines with the wrong number of columns are counted as rejected; a missing or empty dump fails.
-- Write Parquet to `data/parquet/<dataset>/snapshot_date=YYYY-MM-DD/`.
+- Convert: `shelf-signal convert [ratings] [reading-log] [--snapshot YYYY-MM-DD]` writes Parquet to `data/parquet/<dataset>/snapshot_date=YYYY-MM-DD/data.parquet` ([ADR 0014](docs/decisions/0014-typed-parquet-and-rejects.md)):
+  - Columns: `work_key`, `edition_key`, `rating` (`TINYINT`) or `shelf`, `date` (`DATE`). `\N` becomes NULL. The snapshot date is not stored in the file; it comes from the folder name.
+  - A rating converts only if it is plain digits, a date only if it is a real date written `YYYY-MM-DD`. Lines with the wrong number of columns or a value that does not convert are skipped and counted per cause. A dump with no valid rows fails.
+  - The file is written in `data/parquet/.tmp/`, its row count checked, then moved into place. Temporary folders left by a killed run are deleted at the start of the next run.
 - Each dump is a full snapshot. Re-running a snapshot replaces its partition and never appends.
 - Load into DuckDB: `data/shelf_signal.duckdb` holds one view per dataset over all its snapshots, with hive partitioning so each row has `snapshot_date`. Staging models use the latest snapshot; older ones stay available for comparisons. dbt uses the same file as its target database. Re-running rebuilds the views; row counts per snapshot stay the same.
 - Keep only works and authors that appear in ratings or the reading log, plus works found by the ISBN lookup for my Goodreads export (section 5), and their authors.

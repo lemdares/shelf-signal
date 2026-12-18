@@ -12,6 +12,12 @@ Template:
 - Next:
 ```
 
+## 2026-12-18
+- Done: `shelf-signal convert` writes typed Parquet per snapshot; shared dump reading moved to `dumps.py`, and the profile report came out byte-for-byte identical after the move. Owner decided: types set when writing Parquet, bad lines skipped and counted, command named `convert` ([ADR 0014](decisions/0014-typed-parquet-and-rejects.md)). Real run on 2026-11-30: ratings 1,080,014 rows and reading log 13,503,908 rows in and out, 0 rejected, about 3 s; the second run gave the same counts. Counts per rating and shelf, distinct works, missing editions and date ranges read back from Parquet match the profile report.
+- Learned: DuckDB's cast is lenient: `'4.6'` becomes rating 5 and `'2021-05-06T10:00'` loses its time, so the text form is checked before casting. A Parquet file inside a `snapshot_date=` folder gets that column added on read unless `hive_partitioning = false`. Parquet files (9.1 MB and 116.6 MB) are only a little smaller than the gzip dumps, because the keys are long unique strings; the gain is types and reading single columns.
+- Problems: peak memory was about 2.6 GB, because the whole dump is loaded as text before converting.
+- Next: load the Parquet into `data/shelf_signal.duckdb` with one command (M1 task 5).
+
 ## 2026-12-17
 - Done: `shelf-signal profile` with DuckDB 2.0.1, report in [docs/profiling/2026-11-30.md](profiling/2026-11-30.md). Snapshot 2026-11-30: ratings 1,080,014 rows, reading log 13,503,908 rows; no rejected lines, malformed keys or invalid dates in either. Both files take about 3 seconds together. Owner decided: a reader is Already Read, Currently Reading or Stopped Reading ([ADR 0012](decisions/0012-readers-definition.md)); ratings are integers 1 to 5; identical rows are kept ([ADR 0013](decisions/0013-identical-rows-kept.md)).
 - Learned: DuckDB keeps its rejects table between reads, so it must be cleared per file (a test caught the second file reporting the first file's rejects). Its format sniffer fails on an empty file; with explicit columns it can be turned off. Without user IDs, identical rows are not necessarily duplicates.
