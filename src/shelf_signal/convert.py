@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 import shutil
 import uuid
 from dataclasses import dataclass
@@ -45,8 +46,12 @@ VALUE_OK = {
     "ratings": "regexp_full_match(value, '[0-9]+') and try_cast(value as tinyint) is not null",
     "reading-log": "true",
 }
+# Year 0000 matches the pattern but DuckDB reads it as 1 BC, so it is rejected too.
+# coalesce: for an impossible date such as 2021-13-40 the comparison is NULL, and
+# `not NULL` is NULL, which would hide the row from the reject counts.
 DATE_OK = (
-    "regexp_full_match(date, '[0-9]{4}-[0-9]{2}-[0-9]{2}') and try_cast(date as date) is not null"
+    "regexp_full_match(date, '[0-9]{4}-[0-9]{2}-[0-9]{2}')"
+    " and coalesce(try_cast(date as date) >= date '0001-01-01', false)"
 )
 TMP_DIR_NAME = ".tmp"
 PARQUET_FILE = "data.parquet"
@@ -61,7 +66,7 @@ class ConvertResult:
     """Counts for one converted dump.
 
     - lines_in: lines read from the dump (valid rows plus malformed lines).
-    - malformed_lines: lines without exactly 4 columns.
+    - malformed_lines: lines DuckDB could not split into 4 columns (its rejects table).
     - unconvertible: rows skipped because a value did not convert, per column
       (a row with two bad values counts once in each column).
     - rows_out: rows written to Parquet.
@@ -77,10 +82,12 @@ class ConvertResult:
 
     @property
     def rejected(self) -> int:
+        """Lines read but not written: malformed lines plus rows with a bad value."""
         return self.lines_in - self.rows_out
 
 
 def partition_dir(out_dir: Path, dataset: str, snapshot: dt.date) -> Path:
+    """Folder of one snapshot of one dataset (hive layout)."""
     return out_dir / dataset / f"snapshot_date={snapshot.isoformat()}"
 
 
@@ -109,15 +116,19 @@ def convert_dataset(
     """Write one dump to its partition, replacing any earlier version of it."""
     malformed = read_raw(con, path)
     rows_read = con.execute("select count(*) from dump").fetchone()[0]
-    bad_value, bad_date = con.execute(
-        f"select count(*) filter (where value is not null and not ({VALUE_OK[dataset]})),"
-        f" count(*) filter (where date is not null and not ({DATE_OK}))"
-        f" from dump"
+    value_bad = f"(value is not null and not ({VALUE_OK[dataset]}))"
+    date_bad = f"(date is not null and not ({DATE_OK}))"
+    bad_value, bad_date, bad_rows = con.execute(
+        f"select count(*) filter (where {value_bad}), count(*) filter (where {date_bad}),"
+        f" count(*) filter (where {value_bad} or {date_bad}) from dump"
     ).fetchone()
+    # Counted from the reject conditions, not from the select that writes the file, so
+    # a select that wrongly drops good rows fails the check below.
+    expected = rows_read - bad_rows
     unconvertible = {VALUE_COLUMN[dataset]: bad_value, "date": bad_date}
 
     tmp_root = out_dir / TMP_DIR_NAME
-    staging = tmp_root / f"{dataset}-{snapshot.isoformat()}-{uuid.uuid4().hex}"
+    staging = tmp_root / f"{dataset}_{snapshot.isoformat()}_{uuid.uuid4().hex}"
     staging.mkdir(parents=True)
     try:
         staged_file = staging / PARQUET_FILE
@@ -128,7 +139,6 @@ def convert_dataset(
         rows_out = con.execute(
             "select count(*) from read_parquet($p)", {"p": str(staged_file)}
         ).fetchone()[0]
-        expected = con.execute(f"select count(*) from ({_typed_select(dataset)})").fetchone()[0]
         if rows_out != expected:
             raise ConvertError(f"{dataset}: wrote {rows_out} rows, expected {expected}")
         if rows_out == 0:
@@ -185,16 +195,30 @@ def _swap_in(staging: Path, target: Path) -> None:
         raise
 
 
-def remove_stale_tmp(out_dir: Path) -> None:
-    """Delete temporary folders left by a run that was killed outright."""
+def remove_stale_tmp(out_dir: Path, datasets: tuple[str, ...]) -> None:
+    """Delete temporary folders of these datasets left by a run that was killed outright.
+
+    Only names this module creates are touched, and only for the datasets being
+    converted, so a run of another dataset is left alone. A symlinked .tmp is refused,
+    because following it would delete files outside out_dir. Two runs of the same
+    dataset at the same time are not supported (spec section 4).
+    """
     tmp_root = out_dir / TMP_DIR_NAME
-    if tmp_root.is_dir():
-        for leftover in tmp_root.iterdir():
-            log.info("removing leftover temporary folder %s", leftover)
-            if leftover.is_dir():
-                shutil.rmtree(leftover)
-            else:
-                leftover.unlink()
+    if tmp_root.is_symlink():
+        raise ConvertError(f"{tmp_root} is a symlink; remove it and re-run")
+    if not tmp_root.is_dir():
+        return
+    pattern = re.compile(
+        rf"({'|'.join(map(re.escape, datasets))})_[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}_[0-9a-f]{{32}}"
+    )
+    for leftover in tmp_root.iterdir():
+        if not pattern.fullmatch(leftover.name):
+            continue
+        log.info("removing leftover temporary folder %s", leftover)
+        if leftover.is_symlink() or not leftover.is_dir():
+            leftover.unlink()  # removes the link itself, never its target
+        else:
+            shutil.rmtree(leftover)
 
 
 def convert(
@@ -210,7 +234,7 @@ def convert(
     except DumpError as exc:
         raise ConvertError(str(exc)) from exc
     try:
-        remove_stale_tmp(out_dir)
+        remove_stale_tmp(out_dir, datasets)
     except OSError as exc:
         raise ConvertError(f"file error: {exc}") from exc
     con = connect(temp_dir)

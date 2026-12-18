@@ -25,7 +25,7 @@ uv run shelf-signal profile             # profile the latest dumps into docs/pro
 uv run shelf-signal convert             # latest dumps to typed Parquet in data/parquet/
 ```
 
-Re-running skips files that are already there. Download rules: [spec section 4](spec.md#4-ingestion).
+Re-running `download` skips files that are already there; re-running `convert` replaces that snapshot's Parquet. Rules: [spec section 4](spec.md#4-ingestion).
 
 ## Contributing workflow
 Each change is a small, reviewed pull request: see [spec section 8](spec.md#8-orchestration-and-ci) and [ADR 0008](docs/decisions/0008-pull-request-review.md).

@@ -28,6 +28,8 @@ RATINGS = [
     "/works/OL6W\t/books/OL6M\t3\t2021-13-40",  # not a real date
     "/works/OL7W\t/books/OL7M\t3\t2021-05-06T10:00",  # DuckDB would drop the time
     "/works/OL8W\t/books/OL8M\tbad\t2021-5-6",  # both bad: one row, counted per column
+    "/works/OL10W\t/books/OL10M\t200\t2022-01-01",  # plain digits but does not fit TINYINT
+    "/works/OL11W\t/books/OL11M\t4\t0000-01-01",  # year 0 would be read as 1 BC
     "/works/OL9W\t/books/OL9M",  # malformed: two columns missing
 ]
 READING_LOG = [
@@ -101,11 +103,11 @@ def test_writes_typed_partition_per_snapshot(raw_dir: Path, tmp_path: Path) -> N
 
 def test_counts_rejected_lines(raw_dir: Path, tmp_path: Path) -> None:
     ratings, log = run(raw_dir, tmp_path / "parquet")
-    assert ratings.lines_in == 11
+    assert ratings.lines_in == 13
     assert ratings.malformed_lines == 1  # one line, although DuckDB logs two entries
-    assert ratings.unconvertible == {"rating": 3, "date": 3}
+    assert ratings.unconvertible == {"rating": 4, "date": 4}
     assert ratings.rows_out == 5
-    assert ratings.rejected == 6
+    assert ratings.rejected == 8
     assert (log.lines_in, log.rejected) == (3, 0)
 
 
@@ -179,13 +181,67 @@ def test_no_valid_rows_fails_without_partition(tmp_path: Path) -> None:
     assert not (out / "ratings").exists()
 
 
+STAGING = "_2026-11-30_" + "0" * 32  # name pattern of a staging folder, after the dataset
+
+
 def test_leftover_tmp_folders_are_removed(raw_dir: Path, tmp_path: Path) -> None:
     out = tmp_path / "parquet"
-    leftover = out / ".tmp" / "ratings-2026-11-30-killed"
+    leftover = out / ".tmp" / f"ratings{STAGING}"
     leftover.mkdir(parents=True)
     (leftover / "data.parquet").write_text("partial")
     run(raw_dir, out, "ratings")
     assert list((out / ".tmp").iterdir()) == []
+
+
+def test_cleanup_leaves_other_datasets_and_unknown_names(raw_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path / "parquet"
+    other_run = out / ".tmp" / f"reading-log{STAGING}"  # a reading-log run still going
+    other_run.mkdir(parents=True)
+    unknown = out / ".tmp" / "notes.txt"
+    unknown.write_text("not ours")
+    run(raw_dir, out, "ratings")
+    assert other_run.is_dir()
+    assert unknown.read_text() == "not ours"
+
+
+def test_symlinked_tmp_is_refused(raw_dir: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    victim = outside / f"ratings{STAGING}"
+    victim.mkdir(parents=True)
+    out = tmp_path / "parquet"
+    out.mkdir()
+    (out / ".tmp").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(cv.ConvertError, match="is a symlink"):
+        run(raw_dir, out, "ratings")
+    assert victim.is_dir()
+
+
+def test_symlink_inside_tmp_is_unlinked_not_followed(raw_dir: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    out = tmp_path / "parquet"
+    (out / ".tmp").mkdir(parents=True)
+    link = out / ".tmp" / f"ratings{STAGING}"
+    link.symlink_to(outside, target_is_directory=True)
+    run(raw_dir, out, "ratings")
+    assert not link.exists() and not link.is_symlink()
+    assert (outside / "keep.txt").read_text() == "keep"
+
+
+def test_count_check_catches_dropped_rows(
+    raw_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_select = cv._typed_select
+
+    def buggy_select(dataset: str) -> str:  # a filter that wrongly drops one good row
+        return real_select(dataset) + " and work_key <> '/works/OL1W' or false"
+
+    monkeypatch.setattr(cv, "_typed_select", buggy_select)
+    out = tmp_path / "parquet"
+    with pytest.raises(cv.ConvertError, match="wrote 3 rows, expected 5"):
+        run(raw_dir, out, "ratings")
+    assert not (out / "ratings").exists()
 
 
 def test_missing_dump_fails(tmp_path: Path) -> None:
@@ -197,7 +253,7 @@ def test_cli_convert(raw_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixtur
     out = tmp_path / "parquet"
     assert main(["convert", "--raw-dir", str(raw_dir), "--out-dir", str(out)]) == 0
     printed = capsys.readouterr().out
-    assert "ratings: snapshot 2026-11-30, 11 lines in, 5 rows out, 6 rejected" in printed
+    assert "ratings: snapshot 2026-11-30, 13 lines in, 5 rows out, 8 rejected" in printed
     assert "reading-log: snapshot 2026-11-30, 3 lines in, 3 rows out, 0 rejected" in printed
 
 

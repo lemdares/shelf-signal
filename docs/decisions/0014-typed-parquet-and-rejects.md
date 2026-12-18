@@ -17,7 +17,7 @@ What to do with a line that has the wrong number of columns or a value that does
 - Skip up to a set share and fail above it.
 
 ## Decision
-Types are set when writing Parquet: rating as `TINYINT`, date as `DATE`, and `\N` as NULL. The exact copy is the raw `.gz` file, which stays in `data/raw/`; a wrong cast is fixed by converting again. A value converts only if its text has the expected form (plain digits for a rating, `YYYY-MM-DD` for a date), because DuckDB's own cast would quietly turn `4.6` into 5 and drop the time from a timestamp. Ranges and accepted shelves stay with the dbt tests.
+Types are set when writing Parquet: rating as `TINYINT`, date as `DATE`, and `\N` as NULL. The exact copy is the raw `.gz` file, which stays in `data/raw/`; a wrong cast is fixed by converting again. A value converts only if its text has the expected form (plain digits that fit `TINYINT` for a rating, `YYYY-MM-DD` from year 0001 for a date), because DuckDB's own cast would quietly turn `4.6` into 5 and drop the time from a timestamp. Ranges and accepted shelves stay with the dbt tests.
 
 Lines that cannot be read or converted are skipped, counted per cause and logged. A dump with no valid rows fails.
 
