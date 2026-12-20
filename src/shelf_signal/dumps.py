@@ -1,9 +1,8 @@
 """Shared reading of the downloaded dumps, used by `profile` and `convert`.
 
-`load` uses the DuckDB connection and error text from here too.
-
 Both steps must find and split the files in exactly the same way, so the profile
-describes what the conversion actually reads.
+describes what the conversion actually reads. `load` only uses the DuckDB connection
+and the error text from here.
 """
 
 from __future__ import annotations

@@ -15,6 +15,7 @@ Template:
 ## 2026-12-20
 - Done: `shelf-signal load` (views `raw.ratings` and `raw.reading_log`) and `shelf-signal ingest` (download, convert, load). Owner decided: absolute paths in the views and schema `raw` ([ADR 0015](decisions/0015-raw-views-absolute-paths.md)). Real `ingest` run twice: snapshot 2026-11-30, ratings 1,080,014 rows and reading log 13,503,908 rows both times, identical output, about 7 s each with both dumps already downloaded, peak memory about 2.4 GB. This meets the milestone 1 acceptance check in spec section 10. The database file is 274 KB, because it holds views and no rows.
 - Learned: a DuckDB view over a relative path only works from the folder it was written for. `create view` accepts no parameters, so the path is escaped and written into the SQL. DuckDB can roll back `create view`, so several views can be replaced together or not at all.
+- Review: both reviewers, 0 blockers. Fixed: DuckDB reads a backslash in a path as a folder separator, so a view could read other files than the ones checked (security should-fix, reproduced by the reviewer); such paths are refused, and row counts through the view are compared with the checked files. Two missing tests (quality should-fix): `ingest` converts the published snapshot and not the newest on disk, and the column check covers every file. Also: file errors end as `load failed`, clearer error text when the database is locked, and the load step added to the pipeline order in spec section 8.
 - Problems: none.
 - Next: decide whether the dates support trend questions (M1 task 6).
 

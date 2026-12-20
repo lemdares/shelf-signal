@@ -44,9 +44,9 @@ def query(database: Path, sql: str) -> list[tuple]:
         return con.execute(sql).fetchall()
 
 
-def replace_parquet(data: Path, select: str) -> None:
-    """Overwrite the November ratings file with the result of a query."""
-    file = data / "parquet" / "ratings" / f"snapshot_date={NOV}" / "data.parquet"
+def replace_parquet(data: Path, select: str, snapshot: dt.date = NOV) -> None:
+    """Overwrite one ratings file with the result of a query."""
+    file = data / "parquet" / "ratings" / f"snapshot_date={snapshot}" / "data.parquet"
     with duckdb.connect() as con:
         con.execute(f"copy ({select}) to $p (format parquet)", {"p": str(file)})
 
@@ -99,11 +99,22 @@ def test_path_with_quote_is_escaped(tmp_path: Path) -> None:
     assert run_load(data)[0].rows == {NOV: 2}
 
 
-def test_path_with_pattern_character_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["data[1]", "data*", "data?", "da\\ta"])
+def test_path_with_pattern_character_fails(tmp_path: Path, name: str) -> None:
     with pytest.raises(ld.LoadError, match="reads as a pattern"):
-        run_load(tmp_path / "data[1]")
+        run_load(tmp_path / name)
 
 
+def test_view_that_reads_other_files_fails(data: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = data.parent / "other"
+    add_snapshot(other, NOV, RATINGS[:1])
+    real_view_sql = ld._view_sql
+    monkeypatch.setattr(ld, "_view_sql", lambda _dir, ds: real_view_sql(other / "parquet", ds))
+    with pytest.raises(ld.LoadError, match="returns 2026-11-30: 1 rows, but the files hold"):
+        run_load(data)
+
+
+@pytest.mark.parametrize("bad_snapshot", [OCT, NOV], ids=["first file", "last file"])
 @pytest.mark.parametrize(
     "select",
     [
@@ -112,33 +123,41 @@ def test_path_with_pattern_character_fails(tmp_path: Path) -> None:
     ],
     ids=["missing column", "wrong type"],
 )
-def test_unexpected_columns_fail(data: Path, select: str) -> None:
-    replace_parquet(data, select)
+def test_unexpected_columns_fail(data: Path, select: str, bad_snapshot: dt.date) -> None:
+    add_snapshot(data, OCT)
+    replace_parquet(data, select, bad_snapshot)
     with pytest.raises(ld.LoadError, match="expected"):
         run_load(data)
 
 
-def test_empty_snapshot_fails_and_keeps_the_old_views(data: Path) -> None:
+def test_empty_file_fails(data: Path) -> None:
+    replace_parquet(
+        data,
+        "select 'w' as work_key, 'e' as edition_key, 5::tinyint as rating,"
+        " date '2020-01-01' as date where false",
+    )
+    with pytest.raises(ld.LoadError, match="has no rows"):
+        run_load(data)
+
+
+def test_failed_load_keeps_all_old_views(data: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run_load(data)
     before = query(
         data / "db.duckdb", "select view_name, sql from duckdb_views() where not internal"
     )
-    # A second location whose reading log is fine but whose ratings are empty. Reading log
-    # is loaded first, so its view is already replaced when ratings fail.
+    # The first view is already replaced when creating the second one fails.
+    real_load_dataset = ld._load_dataset
+
+    def fail_on_second(con, parquet_dir: Path, dataset: str, expected) -> ld.LoadResult:
+        if dataset == "reading-log":
+            raise ld.LoadError("second view failed")
+        return real_load_dataset(con, parquet_dir, dataset, expected)
+
+    monkeypatch.setattr(ld, "_load_dataset", fail_on_second)
     other = data.parent / "other"
     add_snapshot(other, NOV)
-    replace_parquet(
-        other,
-        "select 'w' as work_key, 'e' as edition_key, 5::tinyint as rating,"
-        " date '2020-01-01' as date where false",
-    )
-    with pytest.raises(ld.LoadError, match="ratings has no rows for 2026-11-30"):
-        ld.load(
-            ("reading-log", "ratings"),
-            parquet_dir=other / "parquet",
-            database=data / "db.duckdb",
-            temp_dir=data / "tmp",
-        )
+    with pytest.raises(ld.LoadError, match="second view failed"):
+        ld.load(parquet_dir=other / "parquet", database=data / "db.duckdb", temp_dir=data / "tmp")
     after = query(
         data / "db.duckdb", "select view_name, sql from duckdb_views() where not internal"
     )
@@ -160,7 +179,16 @@ def test_folder_without_parquet_fails(data: Path) -> None:
 
 def test_damaged_parquet_fails_cleanly(data: Path) -> None:
     (data / "parquet" / "ratings" / f"snapshot_date={NOV}" / "data.parquet").write_text("broken")
-    with pytest.raises(ld.LoadError, match="could not load the Parquet files"):
+    with pytest.raises(ld.LoadError, match="could not create the views in"):
+        run_load(data)
+
+
+def test_file_error_fails_cleanly(data: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def denied(self: Path) -> bool:
+        raise PermissionError("permission denied")
+
+    monkeypatch.setattr(Path, "is_file", denied)
+    with pytest.raises(ld.LoadError, match="file error: permission denied"):
         run_load(data)
 
 
@@ -204,6 +232,18 @@ def test_cli_ingest_twice_gives_the_same_counts(
     assert "raw.ratings: snapshot 2026-11-30, 2 rows" in outputs[0]
     assert "raw.reading_log: snapshot 2026-11-30, 1 rows" in outputs[0]
     assert query(data / "shelf_signal.duckdb", "select count(*) from raw.ratings") == [(2,)]
+
+
+def test_ingest_converts_the_published_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    for snapshot in (OCT, NOV):  # a newer dump is on disk than the one published
+        write_dump(data / "raw", "ratings", snapshot, RATINGS)
+        write_dump(data / "raw", "reading-log", snapshot, READING_LOG)
+    monkeypatch.setattr(dl, "download", fake_download({"ratings": OCT, "reading-log": OCT}))
+    result = ig.ingest(data)
+    assert [r.rows for r in result.loads] == [{OCT: 2}, {OCT: 1}]
 
 
 def test_ingest_refuses_mixed_snapshots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

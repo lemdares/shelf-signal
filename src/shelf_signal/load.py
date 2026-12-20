@@ -72,8 +72,8 @@ def find_partitions(parquet_dir: Path, dataset: str) -> dict[dt.date, Path]:
     return found
 
 
-def check_file(con: duckdb.DuckDBPyConnection, file: Path, dataset: str) -> None:
-    """Fail if a Parquet file does not have exactly the columns and types we expect.
+def check_file(con: duckdb.DuckDBPyConnection, file: Path, dataset: str) -> int:
+    """Return the row count; fail on unexpected columns or types, or on an empty file.
 
     Checked per file, because a view over several files takes its columns from the first.
     """
@@ -84,6 +84,10 @@ def check_file(con: duckdb.DuckDBPyConnection, file: Path, dataset: str) -> None
     ).fetchall()
     if actual != expected_columns(dataset):
         raise LoadError(f"{file} has columns {actual}, expected {expected_columns(dataset)}")
+    rows = con.execute("select count(*) from read_parquet($p)", {"p": str(file)}).fetchone()[0]
+    if rows == 0:
+        raise LoadError(f"{file} has no rows")
+    return rows
 
 
 def _view_sql(parquet_dir: Path, dataset: str) -> str:
@@ -101,21 +105,24 @@ def _view_sql(parquet_dir: Path, dataset: str) -> str:
 
 
 def _load_dataset(
-    con: duckdb.DuckDBPyConnection, parquet_dir: Path, dataset: str, partitions: dict[dt.date, Path]
+    con: duckdb.DuckDBPyConnection, parquet_dir: Path, dataset: str, expected: dict[dt.date, int]
 ) -> LoadResult:
-    """Create one view and count its rows per snapshot through the view itself."""
+    """Create one view and check that it returns the rows of the checked files."""
     con.execute(_view_sql(parquet_dir, dataset))
     view = f"{SCHEMA}.{VIEW_NAME[dataset]}"
     rows = dict(
         con.execute(f"select snapshot_date, count(*) from {view} group by 1 order by 1").fetchall()
     )
-    # A snapshot with an empty file has no group, so it shows up as missing here.
-    missing = sorted(set(partitions) - set(rows))
-    if missing:
-        raise LoadError(f"{dataset} has no rows for {', '.join(map(str, missing))}")
+    # The view finds its files by pattern, not from our list, so compare the two.
+    if rows != expected:
+        raise LoadError(f"{view} returns {_counts(rows)}, but the files hold {_counts(expected)}")
     for snapshot, count in rows.items():
         log.info("%s %s: %d rows", view, snapshot, count)
     return LoadResult(dataset=dataset, view=view, rows=rows)
+
+
+def _counts(rows: dict[dt.date, int]) -> str:
+    return ", ".join(f"{snapshot}: {n} rows" for snapshot, n in rows.items()) or "no rows"
 
 
 def load(
@@ -126,20 +133,21 @@ def load(
 ) -> list[LoadResult]:
     """Create or replace the views, all in one transaction: either all change or none."""
     parquet_dir = parquet_dir.resolve()
-    if any(char in str(parquet_dir) for char in "*?["):
-        raise LoadError(f"{parquet_dir} contains *, ? or [, which DuckDB reads as a pattern")
-    partitions = {ds: find_partitions(parquet_dir, ds) for ds in datasets}
+    if any(char in str(parquet_dir) for char in "*?[\\"):
+        raise LoadError(f"{parquet_dir} contains *, ?, [ or \\, which DuckDB reads as a pattern")
     try:
+        partitions = {ds: find_partitions(parquet_dir, ds) for ds in datasets}
         database.parent.mkdir(parents=True, exist_ok=True)
         with connect(temp_dir, database) as con:
-            for dataset, files in partitions.items():
-                for file in files.values():
-                    check_file(con, file, dataset)
+            expected = {
+                ds: {snapshot: check_file(con, file, ds) for snapshot, file in files.items()}
+                for ds, files in partitions.items()
+            }
             con.begin()
             try:
                 con.execute(f"create schema if not exists {SCHEMA}")
                 results = [
-                    _load_dataset(con, parquet_dir, ds, files) for ds, files in partitions.items()
+                    _load_dataset(con, parquet_dir, ds, counts) for ds, counts in expected.items()
                 ]
                 con.commit()
             except BaseException:
@@ -147,6 +155,6 @@ def load(
                 raise
             return results
     except duckdb.Error as exc:
-        raise LoadError(duckdb_error(exc, "load the Parquet files")) from exc
+        raise LoadError(duckdb_error(exc, f"create the views in {database}")) from exc
     except OSError as exc:
         raise LoadError(f"file error: {exc}") from exc
