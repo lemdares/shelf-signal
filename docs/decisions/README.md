@@ -18,3 +18,4 @@ One file per decision. Copy [0000-template.md](0000-template.md). Statuses: Prop
 | [0012](0012-readers-definition.md) | Which shelves count as readers | Accepted |
 | [0013](0013-identical-rows-kept.md) | Identical rows are kept | Accepted |
 | [0014](0014-typed-parquet-and-rejects.md) | Types set when writing Parquet; bad lines skipped and counted | Accepted |
+| [0015](0015-raw-views-absolute-paths.md) | Views in schema `raw` use absolute paths | Accepted |

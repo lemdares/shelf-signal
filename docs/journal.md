@@ -12,6 +12,12 @@ Template:
 - Next:
 ```
 
+## 2026-12-20
+- Done: `shelf-signal load` (views `raw.ratings` and `raw.reading_log`) and `shelf-signal ingest` (download, convert, load). Owner decided: absolute paths in the views and schema `raw` ([ADR 0015](decisions/0015-raw-views-absolute-paths.md)). Real `ingest` run twice: snapshot 2026-11-30, ratings 1,080,014 rows and reading log 13,503,908 rows both times, identical output, about 7 s each with both dumps already downloaded, peak memory about 2.4 GB. This meets the milestone 1 acceptance check in spec section 10. The database file is 274 KB, because it holds views and no rows.
+- Learned: a DuckDB view over a relative path only works from the folder it was written for. `create view` accepts no parameters, so the path is escaped and written into the SQL. DuckDB can roll back `create view`, so several views can be replaced together or not at all.
+- Problems: none.
+- Next: decide whether the dates support trend questions (M1 task 6).
+
 ## 2026-12-18
 - Done: `shelf-signal convert` writes typed Parquet per snapshot; shared dump reading moved to `dumps.py`, and the profile report came out byte-for-byte identical after the move. Owner decided: types set when writing Parquet, bad lines skipped and counted, command named `convert` ([ADR 0014](decisions/0014-typed-parquet-and-rejects.md)). Real run on 2026-11-30: ratings 1,080,014 rows and reading log 13,503,908 rows in and out, 0 rejected, about 3 s; the second run gave the same counts. Counts per rating and shelf, distinct works, missing editions and date ranges read back from Parquet match the profile report.
 - Learned: DuckDB's cast is lenient: `'4.6'` becomes rating 5 and `'2021-05-06T10:00'` loses its time, so the text form is checked before casting. A Parquet file inside a `snapshot_date=` folder gets that column added on read unless `hive_partitioning = false`. Parquet files (9.1 MB and 116.6 MB) are only a little smaller than the gzip dumps, because the keys are long unique strings; the gain is types and reading single columns.

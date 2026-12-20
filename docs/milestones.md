@@ -7,7 +7,7 @@ Plan assumes 3 to 6 hours per week from 14 December 2026. Dates are targets; mov
 - [x] Download ratings and reading log dumps
 - [x] Profile them: row counts, date range, shelf values, rating scale
 - [x] Write Parquet partitioned by snapshot date
-- [ ] Load into DuckDB with one command, safe to re-run
+- [x] Load into DuckDB with one command, safe to re-run
 - [ ] Decide whether the dates support trend questions, and record it
 
 ## M2 Model (target 17 Jan 2027)

@@ -1,5 +1,7 @@
 """Shared reading of the downloaded dumps, used by `profile` and `convert`.
 
+`load` uses the DuckDB connection and error text from here too.
+
 Both steps must find and split the files in exactly the same way, so the profile
 describes what the conversion actually reads.
 """
@@ -57,19 +59,20 @@ def find_snapshot(
     return snapshots.pop(), [path for path, _ in found]
 
 
-def connect(temp_dir: Path) -> duckdb.DuckDBPyConnection:
-    """In-memory DuckDB with no extension downloads and locked settings.
+def connect(temp_dir: Path, database: Path | None = None) -> duckdb.DuckDBPyConnection:
+    """DuckDB with no extension downloads and locked settings; in memory without a database.
 
     If DuckDB runs short of memory it spills raw data to temp_dir, which stays
     under the git-ignored data/.
     """
     return duckdb.connect(
+        ":memory:" if database is None else str(database),
         config={
             "temp_directory": str(temp_dir),
             "autoinstall_known_extensions": False,
             "autoload_known_extensions": False,
             "lock_configuration": True,
-        }
+        },
     )
 
 
