@@ -1,6 +1,6 @@
 # Spec: Shelf Signal
 
-Version 0.5, 2026-12-18. Implements [intent.md](intent.md). Update this file in the same pull request as any change in behaviour, and bump the minor version with that pull request's date.
+Version 0.6, 2026-12-20. Implements [intent.md](intent.md). Update this file in the same pull request as any change in behaviour, and bump the minor version with that pull request's date.
 
 ## 1. Architecture
 
@@ -70,7 +70,11 @@ Drop review text and private notes at ingest.
   - A rating converts only if it is plain digits that fit `TINYINT` (up to 127), a date only if it is a real date written `YYYY-MM-DD` from year 0001 on. Lines with the wrong number of columns or a value that does not convert are skipped and counted per cause. A dump with no valid rows fails.
   - The file is written in `data/parquet/.tmp/`, then moved into place. Its row count must equal the lines read minus the rejected ones, counted separately from the write. Temporary folders left by a killed run are deleted at the start of the next conversion of that dataset; a symlinked `.tmp` fails the run. Two runs of the same dataset must not overlap.
 - Each dump is a full snapshot. Re-running a snapshot replaces its partition and never appends.
-- Load into DuckDB: `data/shelf_signal.duckdb` holds one view per dataset over all its snapshots, with hive partitioning so each row has `snapshot_date`. Staging models use the latest snapshot; older ones stay available for comparisons. dbt uses the same file as its target database. Re-running rebuilds the views; row counts per snapshot stay the same.
+- Load into DuckDB: `shelf-signal load [ratings] [reading-log] [--parquet-dir DIR] [--database FILE]` creates one view per dataset over all its snapshots in `data/shelf_signal.duckdb`: `raw.ratings` and `raw.reading_log` ([ADR 0015](docs/decisions/0015-raw-views-absolute-paths.md)). Hive partitioning gives each row its `snapshot_date` (`DATE`).
+  - Every Parquet file must have exactly the columns and types that `convert` writes, and at least one row, and each view must return the same row count per snapshot as the files checked. An unexpected `snapshot_date=` folder fails, and so does a path containing `*`, `?`, `[` or `\`, which DuckDB reads as a pattern.
+  - The views are replaced in one transaction, so a failed load keeps the old ones. Re-running rebuilds the views; row counts per snapshot stay the same.
+  - Staging models use the latest snapshot; older ones stay available for comparisons. dbt uses the same file as its target database.
+- Ingest: `shelf-signal ingest [--data-dir DIR]` runs download, convert and load for ratings and reading log, and stops at the first failure, naming the step. It converts the snapshot that Open Library currently publishes, and fails if the two datasets are published for different dates. `profile` is not part of it, because it writes a committed report.
 - Keep only works and authors that appear in ratings or the reading log, plus works found by the ISBN lookup for my Goodreads export (section 5), and their authors.
 - Log row counts in and out, and rejected rows.
 - Fail loudly if a column is missing or a dataset is empty.
@@ -138,7 +142,7 @@ Safety rules (why: [ADR 0010](docs/decisions/0010-agent-database.md)):
 - Target: 80% or better. Publish the real score, the model used and the date.
 
 ## 8. Orchestration and CI
-- Airflow DAG, in this order: download dumps; ingest the Goodreads export and run the ISBN lookup (cached); convert and filter to Parquet; `dbt build`; copy marts to `data/agent.duckdb`. Monthly, with retries.
+- Airflow DAG, in this order: download dumps; ingest the Goodreads export and run the ISBN lookup (cached); convert and filter to Parquet; load the views; `dbt build`; copy marts to `data/agent.duckdb`. Monthly, with retries.
 - CI on every pull request: ruff, pytest, a gitleaks secret scan, and from milestone 3 `dbt build` on the made-up sample data.
 - Before each pull request, two local AI reviewers check quality and security. They are not part of CI. See [ADR 0008](docs/decisions/0008-pull-request-review.md).
 - CI does not download full dumps or call the model API.
